@@ -74,6 +74,7 @@ import {
 } from "./tools.ts";
 import { handleDailyPrep } from "./daily-prep.ts";
 import { handleExecuteTrade } from "./execute.ts";
+import { recordProposal, recordProposalSet, type ProposalParams } from "./proposal-store.ts";
 import { handleReserveSweep } from "./reserve.ts";
 import {
   buildMcpDiaryDayPayload,
@@ -625,16 +626,23 @@ Deno.serve(withHandler("mcp-server", async (req) => {
               Number.isInteger(args.kronos_horizon) && (args.kronos_horizon as number) > 0
             ? args.kronos_horizon as number
             : null;
-          const { data, error } = await admin.from("trade_setups").insert({
-            user_id: userId, mode: "live",
-            venue: venueNorm,
-            asset: typeof args.asset === "string" ? args.asset : pair.split("/")[0] ?? null,
-            pair, side: sideNorm, entry, stop,
-            timeframe: typeof args.timeframe === "string" ? args.timeframe : null,
-            thesis: typeof args.thesis === "string" ? args.thesis.slice(0, 2000) : null,
-            size_usd: sizeUsd,
+          // FROZEN 2026-10-29: the setups table is gone — a proposal lands in
+          // agent_action_log (the approval card) + agent_analyses (the Diary
+          // feed), one implementation shared with the ideas/bracket handlers
+          // and the execute trail (C5-01).
+          const proposal = await recordProposal({
+            admin, userId, kind: "trade_setup",
+            asset: typeof args.asset === "string" && args.asset.trim()
+              ? args.asset.trim()
+              : pair.split("/")[0] ?? pair,
+            sentiment: null,
+            summary: typeof args.thesis === "string" ? args.thesis.slice(0, 2000) : null,
             indicators: {
               source: viaPat ? "mcp-harness" : "mcp-jwt",
+              pair, side: sideNorm, venue: venueNorm,
+              entry, stop,
+              timeframe: typeof args.timeframe === "string" ? args.timeframe : null,
+              size_usd: sizeUsd,
               jev_verdict: mcpJev, invalidation: mcpInv,
               kronos_direction: mcpKronDir,
               kronos_expected_move_pct: mcpKronMove,
@@ -643,10 +651,20 @@ Deno.serve(withHandler("mcp-server", async (req) => {
                 ? args.kronos_captured_at
                 : null,
             },
+            params: { tool: "propose_trade", args },
+          });
+          if (!proposal.ok) {
+            logServer(corr, "propose_trade insert failed:", proposal.error);
+            return toolError(body.id, "upstream: could not record proposal");
+          }
+          // setup_id stays as the legacy alias of the action-log id (the CLI
+          // prints it); proposal_id is the truthful name for new callers.
+          return toolOk(body.id, {
+            setup_id: proposal.record.action_id,
+            proposal_id: proposal.record.action_id,
             status: "proposed",
-          }).select("id").single();
-          if (error || !data) return toolError(body.id, "upstream: could not record proposal");
-          return toolOk(body.id, { setup_id: (data as { id: string }).id, status: "proposed", approve_in: "Diary → setups → Send to ticket" });
+            approve_in: "Diary → setups → Send to ticket",
+          });
         }
         if (name === "propose_diary_note") {
           // Diary-only write (same diary_day_notes append/replace upsert the
@@ -685,9 +703,10 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           }
         }
         if (name === "propose_trade_ideas") {
-          // Batch of 1–3 personalized ideas. One setup row per idea (so the
-          // Diary can Send-to-ticket each independently) plus one batch trail
-          // row. Approval cards only — nothing here executes or moves funds.
+          // Batch of 1–3 personalized ideas. One proposed action row per idea
+          // (so the Diary can approve each independently) plus ONE linked
+          // analysis row for the batch. Approval cards only — nothing here
+          // executes or moves funds.
           if (viaPat && !scopes.includes("trade:propose") && !scopes.includes("trade:execute")) {
             return toolError(body.id, "auth: propose_trade_ideas needs the trade:propose scope (mint it in Settings → Harness Access)");
           }
@@ -702,7 +721,8 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             return toolError(body.id, `validation: propose_trade_ideas jev_verdict too long (max ${MAX_PROPOSAL_JEV_CHARS} chars)`);
           }
           const batchId = newCorrelationId();
-          const rows: Array<Record<string, unknown>> = [];
+          const items: ProposalParams[] = [];
+          let batchAsset = "general";
           for (let i = 0; i < ideasRaw.length; i++) {
             const idea = (ideasRaw[i] ?? {}) as Record<string, unknown>;
             const tag = `ideas[${i}]`;
@@ -736,40 +756,49 @@ Deno.serve(withHandler("mcp-server", async (req) => {
               if (!sz.ok) return toolError(body.id, `validation: ${sz.error}`);
               sizeUsd = sz.value;
             }
-            rows.push({
-              user_id: userId, mode: "live",
-              venue: typeof idea.venue === "string" && idea.venue.trim() ? idea.venue.trim().slice(0, 32) : null,
-              exchange: typeof idea.exchange === "string" && idea.exchange.trim() ? idea.exchange.trim().slice(0, 32) : null,
-              asset: typeof idea.asset === "string" && idea.asset.trim() ? idea.asset.trim().slice(0, 32) : pairRaw.split("/")[0] ?? null,
-              pair: pairRaw, side: side.side, entry: entry.value, stop: stop.value,
-              targets: targets.targets,
-              timeframe: typeof idea.timeframe === "string" && idea.timeframe.trim() ? idea.timeframe.trim().slice(0, 16) : null,
-              thesis: thesis.value, size_usd: sizeUsd,
-              indicators: {
-                source: "mcp-harness", proposal_kind: "trade_idea",
-                batch_id: batchId, batch_index: i, batch_total: ideasRaw.length,
-                jev_verdict: jevRaw || null, rationale: rationale.value,
+            // The validated ticket rides params.args verbatim (the approval
+            // card renders from it); batch fields sit next to it, never
+            // nested, so one row per idea still joins on batch_id.
+            const ideaAsset = typeof idea.asset === "string" && idea.asset.trim()
+              ? idea.asset.trim().slice(0, 32)
+              : pairRaw.split("/")[0] ?? "general";
+            if (i === 0) batchAsset = ideaAsset;
+            items.push({
+              tool: "propose_trade_ideas",
+              args: {
+                pair: pairRaw,
+                side: side.side,
+                entry: entry.value,
+                stop: stop.value,
+                targets: targets.targets,
+                venue: typeof idea.venue === "string" && idea.venue.trim() ? idea.venue.trim().slice(0, 32) : null,
+                exchange: typeof idea.exchange === "string" && idea.exchange.trim() ? idea.exchange.trim().slice(0, 32) : null,
+                asset: ideaAsset,
+                timeframe: typeof idea.timeframe === "string" && idea.timeframe.trim() ? idea.timeframe.trim().slice(0, 16) : null,
+                thesis: thesis.value,
+                size_hint_usd: sizeUsd,
+                jev_verdict: jevRaw || null,
+                rationale: rationale.value,
               },
-              status: "proposed",
+              batch_id: batchId,
+              batch_index: i,
+              batch_total: ideasRaw.length,
             });
           }
-          const inserted: string[] = [];
-          for (const row of rows) {
-            const { data, error } = await admin.from("trade_setups").insert(row).select("id").single();
-            if (error || !data) {
-              logServer(corr, "propose_trade_ideas insert failed:", error?.message ?? "no row");
-              return toolError(body.id, "upstream: could not record idea proposals");
-            }
-            inserted.push((data as { id: string }).id);
+          const proposal = await recordProposalSet({
+            admin, userId, kind: "trade_ideas",
+            asset: batchAsset,
+            sentiment: null,
+            summary: rationale.value,
+            indicators: { source: "mcp-harness", batch_id: batchId, jev_verdict: jevRaw || null },
+            items,
+          });
+          if (!proposal.ok) {
+            logServer(corr, "propose_trade_ideas insert failed:", proposal.error);
+            return toolError(body.id, "upstream: could not record idea proposals");
           }
-          try {
-            await admin.from("agent_action_log").insert({
-              user_id: userId, action_type: "trade_ideas", status: "proposed",
-              params: { tool: "propose_trade_ideas", args, batch_id: batchId, idea_ids: inserted },
-              decided_via: "mcp-propose",
-            });
-          } catch { /* trail is best-effort; the setup rows already persist */ }
-          return toolOk(body.id, { batch_id: batchId, idea_ids: inserted, count: inserted.length, status: "proposed", approve_in: "Diary → setups → Send to ticket" });
+          const ideaIds = proposal.records.map((r) => r.action_id);
+          return toolOk(body.id, { batch_id: batchId, idea_ids: ideaIds, count: ideaIds.length, status: "proposed", approve_in: "Diary → setups → Send to ticket" });
         }
         if (name === "propose_bracket") {
           // Atomic bracket card: one entry + one stop + 1–3 OCO take-profits.
@@ -819,32 +848,32 @@ Deno.serve(withHandler("mcp-server", async (req) => {
               }
             }
           }
-          const { data, error } = await admin.from("trade_setups").insert({
-            user_id: userId, mode: "live",
-            venue: venueCheck.venue, exchange: venueCheck.venue,
-            asset: pairRaw.split("/")[0] ?? null, pair: pairRaw, side: side.side,
-            entry: entryPrice, stop: stop.value, targets: legs.targets,
-            thesis: rationale.value,
+          const proposal = await recordProposal({
+            admin, userId, kind: "bracket",
+            asset: pairRaw.split("/")[0] ?? pairRaw,
+            sentiment: null,
+            summary: rationale.value,
             indicators: {
-              source: "mcp-harness", proposal_kind: "bracket",
-              entry_type: entryTypeRaw, amount: amountRaw, fee_usd: fee.value,
-              rationale: rationale.value,
+              source: "mcp-harness",
+              venue: venueCheck.venue, pair: pairRaw, side: side.side,
+              entry_type: entryTypeRaw, entry_price: entryPrice, stop_price: stop.value,
+              amount: amountRaw, fee_usd: fee.value,
+              take_profits: legs.targets,
             },
-            status: "proposed",
-          }).select("id").single();
-          if (error || !data) {
-            logServer(corr, "propose_bracket insert failed:", error?.message ?? "no row");
+            params: { tool: "propose_bracket", args },
+          });
+          if (!proposal.ok) {
+            logServer(corr, "propose_bracket insert failed:", proposal.error);
             return toolError(body.id, "upstream: could not record bracket proposal");
           }
-          const setupId = (data as { id: string }).id;
-          try {
-            await admin.from("agent_action_log").insert({
-              user_id: userId, action_type: "bracket", status: "proposed",
-              params: { tool: "propose_bracket", args, setup_id: setupId },
-              decided_via: "mcp-propose",
-            });
-          } catch { /* trail is best-effort; the setup row already persists */ }
-          return toolOk(body.id, { setup_id: setupId, status: "proposed", approve_in: "Diary → setups → Send to ticket" });
+          // setup_id stays the legacy alias of the action id; proposal_id is
+          // the truthful name for new callers.
+          return toolOk(body.id, {
+            setup_id: proposal.record.action_id,
+            proposal_id: proposal.record.action_id,
+            status: "proposed",
+            approve_in: "Diary → setups → Send to ticket",
+          });
         }
         if (name === "propose_predict_market") {
           // JEV-gated like the chat card: without the family=prediction
@@ -1034,34 +1063,25 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             user_id: userId, action_type: "trade_cex", status: execStatus,
             params: { mcp_close: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } }, result: out, decided_via: "mcp-yolo",
           });
-          // Diary trail: a venue close ends the setups opened for this pair —
-          // stamp them expired (outcome unknown unless already scored) so
-          // they leave the open set and feed the learning backfill, and add
-          // a linked diary close row. Best-effort; execution is recorded.
+          // Diary trail: a venue close ends the pair's open work with a close
+          // row the Diary can score. The setups table is gone (dropped
+          // 2026-10-29), so there is no setups walk left to stamp — the
+          // diary close row keeps setup_id null and carries the outcome
+          // unknown marker the backfill reads. Best-effort; execution is
+          // already recorded.
           if (execStatus === "executed") {
             try {
               const pairStr = typeof args.pair === "string" ? args.pair : "";
-              const { data: open } = await admin.from("trade_setups")
-                .select("id,outcome").eq("user_id", userId).eq("pair", pairStr).eq("status", "active");
-              const openRows = (open ?? []) as Array<{ id: string; outcome: string | null }>;
               const now = new Date().toISOString();
-              await Promise.all([
-                ...openRows.map((s) =>
-                  admin.from("trade_setups").update({
-                    status: "expired", closed_at: now,
-                    ...(s.outcome == null ? { outcome: "unknown" } : {}),
-                  }).eq("id", s.id).eq("user_id", userId)
-                ),
-                admin.from("diary_entries").insert({
-                  user_id: userId, mode: "live", source: "agent",
-                  exchange: target.exchange, pair: pairStr, side,
-                  asset: pairStr.split("/")[0] || pairStr,
-                  status: "closed", closed_at: now,
-                  setup_id: openRows[0]?.id ?? null,
-                  outcome: "unknown",
-                  notes: `MCP close_position ${side} ${pairStr} on ${target.exchange} — venue close, outcome unscored`,
-                }),
-              ]);
+              await admin.from("diary_entries").insert({
+                user_id: userId, mode: "live", source: "agent",
+                exchange: target.exchange, pair: pairStr, side,
+                asset: pairStr.split("/")[0] || pairStr,
+                status: "closed", closed_at: now,
+                setup_id: null,
+                outcome: "unknown",
+                notes: `MCP close_position ${side} ${pairStr} on ${target.exchange} — venue close, outcome unscored`,
+              });
             } catch { /* trail is best-effort; execution already recorded */ }
           }
           return toolOk(body.id, out);

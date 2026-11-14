@@ -24,6 +24,7 @@ import {
   toolOk,
   type ToolCtx,
 } from "./tools.ts";
+import { recordExecutionTrail } from "./proposal-store.ts";
 
 /** Idempotency window: replays within 10 minutes of the first attempt. */
 export const IDEMPOTENCY_WINDOW_MS = 10 * 60_000;
@@ -365,7 +366,7 @@ export async function handleExecuteTrade(
   // callEdge throws on HTTP non-OK, so reaching here means the venue
   // accepted the order — but still honor an in-payload error flag.
   const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
-  await admin.from("agent_action_log").insert({
+  const actionRes = await (admin.from("agent_action_log").insert({
     user_id: userId, action_type: "trade_cex", status: execStatus,
     params: {
       mcp_execute: true, ticket: args,
@@ -375,33 +376,27 @@ export async function handleExecuteTrade(
       // never match: the second submit would dispatch again.
       ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
     }, result: out, decided_via: "mcp-yolo",
+  }).select("id").single() as unknown as Promise<{ data: { id?: string } | null; error?: { message?: string } | null }>);
+  const actionId = actionRes?.data?.id ?? null;
+  // Diary trail: ONE linked analysis row so the trade enters the Diary feed
+  // and the learning-history block. The setups table is gone (dropped
+  // 2026-10-29) — the execution itself is the action row above, and
+  // indicators.proposal_action_id joins this analysis back to it. The store
+  // never throws: execution is already recorded.
+  await recordExecutionTrail(admin, {
+    userId,
+    asset: pairStr,
+    actionId,
+    summary: `MCP execute_trade ${validSide ?? ""} ${pairStr} amount ${amount}`,
+    indicators: {
+      source: viaPat ? "mcp-harness" : "mcp-jwt",
+      mcp_execute: true,
+      result: JSON.stringify(out).slice(0, 1000),
+      jev_verdict: null, invalidation: null,
+      kronos_direction: null, kronos_expected_move_pct: null,
+      kronos_horizon: null, kronos_captured_at: null,
+    },
   });
-  // Diary trail: active setup + linked analysis so the trade enters the
-  // setups queue, close-scoring, and the learning-history block.
-  try {
-    const sideStr = validSide;
-    const { data: setupRow } = await admin.from("trade_setups").insert({
-      user_id: userId, mode: "live",
-      venue: validExchange,
-      exchange: validExchange,
-      asset: pairStr.split("/")[0] ?? pairStr, pair: pairStr, side: sideStr,
-      entry: null, stop: null, timeframe: null,
-      thesis: `MCP execute_trade ${sideStr ?? ""} ${pairStr} amount ${amount}`,
-      indicators: {
-        source: viaPat ? "mcp-harness" : "mcp-jwt", mcp_execute: true,
-        result: JSON.stringify(out).slice(0, 1000),
-        jev_verdict: null, invalidation: null,
-        kronos_direction: null, kronos_expected_move_pct: null,
-        kronos_horizon: null, kronos_captured_at: null,
-      },
-      status: execStatus === "executed" ? "active" : "proposed",
-    }).select("id").single();
-    const setupId = (setupRow as { id: string } | null)?.id ?? null;
-    await admin.from("agent_analyses").insert({
-      user_id: userId, asset: pairStr, sentiment: null, confidence: null,
-      setup_id: setupId, score: null,
-    });
-  } catch { /* trail is best-effort; execution already recorded */ }
   // Fee estimate + min-move (+ risk sizing when used) ride the
   // result — the agent sees what the trade costs without a re-read.
   return toolOk(id, {

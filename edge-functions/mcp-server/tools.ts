@@ -8,19 +8,25 @@
 // behavior are unchanged — only the home moved.
 //
 // PROPOSE SURFACE MAP (C10-11) — MCP propose_* vs chat propose_* executors.
-// No shared executor: both sides validate separately and write the same
-// storage (trade_setups / agent_analyses / proposal trail / diary_day_notes),
-// all approval-card-only, never auto-executed.
-//   mcp propose_trade            → trade_setups row (mode live, proposed) for
-//      Diary → setups → Send to ticket. Chat analogue: propose_trade_setup
-//      (structured card); propose_trade_cex/perps are the venue-executable
-//      variants (no MCP equivalent — MCP never routes to execution).
+// No shared executor: both sides validate separately and write the SAME two
+// tables (agent_action_log = the approval card; agent_analyses = the Diary
+// feed; diary_day_notes for notes), all approval-card-only, never
+// auto-executed. The setups table was dropped on 2026-10-29 — nothing writes
+// there any more (C5-01).
+//   mcp propose_trade            → one agent_action_log row (trade_setup,
+//      proposed) + one agent_analyses row. Not a setups row: the Diary
+//      renders the proposed card from the action log. Chat analogue:
+//      propose_trade_setup (structured card); propose_trade_cex/perps are
+//      the venue-executable variants (no MCP equivalent — MCP never routes
+//      to execution).
 //   mcp propose_diary_note       → diary_day_notes append/replace upsert.
 //      Same table + semantics as chat propose_diary_note.
-//   mcp propose_trade_ideas      → one trade_setups row per idea + batch
-//      agent_action_log trail row. Same shape as chat propose_trade_ideas.
-//   mcp propose_bracket          → trade_setups row (proposal_kind bracket,
-//      legs in targets) + trail row. Same shape as chat propose_bracket.
+//   mcp propose_trade_ideas      → one proposed action row per idea (shared
+//      batch_id + batch_index/batch_total) + ONE batch agent_analyses row.
+//      Same shape as chat propose_trade_ideas.
+//   mcp propose_bracket          → one proposed action row (params.args
+//      carries the legs) + one linked agent_analyses row. Same shape as
+//      chat propose_bracket.
 //   mcp propose_predict_market   → agent_analyses row, JEV-gated
 //      (jev_verdict required — run analyze_market family=prediction first).
 //      Same gate as chat propose_predict_market.
