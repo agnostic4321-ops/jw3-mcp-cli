@@ -68,7 +68,6 @@ import {
   TOOL_MESSAGE_BUDGET_CHARS,
   TOOL_MESSAGE_HARD_CAP,
 } from "../agent-chat/read-tools.ts";
-import { READ_DEFI_DESCRIPTION, READ_DEFI_PARAMETERS } from "./defi.ts";
 import {
   READ_VENUE_BALANCES_DESCRIPTION,
   READ_VENUE_BALANCES_PARAMETERS,
@@ -357,13 +356,6 @@ export const TOOLS = [
     }, required: ["exchange"], additionalProperties: false },
   },
   {
-    name: "read_defi",
-    title: "Read Binance Web3 DeFi data",
-    annotations: { readOnlyHint: true, openWorldHint: true },
-    description: READ_DEFI_DESCRIPTION,
-    inputSchema: READ_DEFI_PARAMETERS,
-  },
-  {
     name: "read_news_brief",
     title: "Read crypto news brief",
     annotations: { readOnlyHint: true, openWorldHint: true },
@@ -381,22 +373,6 @@ export const TOOLS = [
       fee_bps: { type: "number", minimum: 0, maximum: 100, description: "Round-trip fee assumption in basis points, 0..100 (default 5)." },
     }, additionalProperties: false },
   },
-  {
-    name: "build_defi_tx",
-    title: "Build or quote unsigned DeFi transaction",
-    annotations: { readOnlyHint: true, openWorldHint: true },
-    description: "READ-ONLY / UNSIGNED: build an unsigned DeFi transaction payload (supply, redeem, borrow, repay, claim) or quote LP amounts (quote_lp) via the official Binance Web3 DeFi API. Never signs, never broadcasts, never touches private keys — returns unsigned contract calldata (and optional simulation result) for wallet signing or CLI inspection.",
-    inputSchema: { type: "object", properties: {
-      action: { type: "string", enum: ["supply", "redeem", "borrow", "repay", "claim", "quote_lp"], description: "DeFi transaction builder action: supply|redeem|borrow|repay|claim|quote_lp." },
-      investmentId: { type: "string", description: "Binance Web3 DeFi investmentId (from read_defi scope=investments)." },
-      walletAddress: { type: "string", description: "User wallet address (0x... for EVM or base58 for Solana). Required for supply|redeem|borrow|repay|claim." },
-      amount: { type: "string", description: "Token amount in human units or base units (required for supply|redeem|borrow|repay|quote_lp)." },
-      tokenAddress: { type: "string", description: "Optional input/output token contract address (defaults to investment primary token)." },
-      chainId: { type: "string", description: "Optional chain slug or chainId (e.g. ethereum, bnb, arbitrum, base, polygon, optimism, avalanche, linea, sonic, solana)." },
-      slippageBps: { type: "number", description: "Optional slippage tolerance in basis points (default 50 = 0.5%)." },
-      simulate: { type: "boolean", description: "When true (default), also runs Binance Web3 DeFi transaction simulation on the unsigned payload." },
-    }, required: ["action", "investmentId"], additionalProperties: false },
-  },
 ];
 
 /* ── Hardening: budgets, registries, validators, error hygiene ──
@@ -404,8 +380,8 @@ export const TOOLS = [
  * Central home for the pre-dispatch checks in index.ts and the field
  * validators in execute.ts, so every path enforces one contract. Pure:
  * no fetch, no clock (except correlation ids), no DB. Small allowlists
- * here mirror the edge registries by value (venues, defi chains); the
- * large modules behind them are not copied.
+ * here mirror the edge registries by value (venues); the large modules
+ * behind them are not copied.
  */
 
 /** Pre-auth gateway bucket: per-IP, before requireUser. Fail closed. */
@@ -546,58 +522,6 @@ export function validateWalletsCsv(raw: unknown): { ok: true; wallets: string[] 
     if (!EVM_ADDR_RE.test(w)) return { ok: false, error: "wallets must be 0x addresses (40 hex)" };
   }
   return { ok: true, wallets: parts };
-}
-
-/* ── build_defi_tx validators ── */
-
-export const DEFI_BUILD_ACTIONS: readonly string[] = [
-  "supply", "redeem", "borrow", "repay", "claim", "quote_lp",
-];
-export const DEFI_SUPPORTED_CHAIN_IDS: readonly string[] = [
-  "1", "10", "56", "137", "4663", "5042", "8453", "42161", "43114", "747474",
-];
-export const DEFI_CHAIN_SLUGS: Record<string, string> = {
-  ethereum: "1", bnb: "56", arbitrum: "42161", base: "8453", polygon: "137",
-  optimism: "10", avalanche: "43114", linea: "59144", sonic: "146", solana: "solana",
-};
-const SOL_ADDR_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
-/** Upper bound for a human-unit defi amount: refuses fat-finger fortunes. */
-export const MAX_DEFI_AMOUNT = 1e12;
-export const DEFI_SLIPPAGE_DEFAULT_BPS = 50;
-export const DEFI_SLIPPAGE_MAX_BPS = 1000;
-
-export function normalizeDefiChainId(raw: unknown): { ok: true; chainId: string } | { ok: false; error: string } {
-  const v = String(raw ?? "").trim().toLowerCase();
-  if (!v) return { ok: true, chainId: "1" };
-  if (/^\d+$/.test(v) && (DEFI_SUPPORTED_CHAIN_IDS as readonly string[]).includes(v)) {
-    return { ok: true, chainId: v };
-  }
-  const mapped = DEFI_CHAIN_SLUGS[v];
-  if (mapped) return { ok: true, chainId: mapped };
-  return { ok: false, error: `unknown chainId: ${v.slice(0, 32)}` };
-}
-
-export function isWalletAddress(raw: string): boolean {
-  const v = String(raw ?? "").trim();
-  return EVM_ADDR_RE.test(v) || SOL_ADDR_RE.test(v);
-}
-
-export function isEvmTokenAddress(raw: string): boolean {
-  const v = String(raw ?? "").trim();
-  return EVM_ADDR_RE.test(v) || v.toLowerCase() === ZERO_ADDRESS;
-}
-
-export function parseDefiAmount(raw: unknown): number | null {
-  const n = typeof raw === "number" ? raw : Number(String(raw ?? "").trim());
-  if (!Number.isFinite(n) || n <= 0 || n > MAX_DEFI_AMOUNT) return null;
-  return n;
-}
-
-export function clampSlippageBps(raw: unknown): number {
-  const n = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(n) || n < 0) return DEFI_SLIPPAGE_DEFAULT_BPS;
-  return Math.min(Math.floor(n), DEFI_SLIPPAGE_MAX_BPS);
 }
 
 /* ── Central inputSchema validation ──

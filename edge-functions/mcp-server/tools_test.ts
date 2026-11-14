@@ -15,9 +15,6 @@ import { strict as assert } from "node:assert";
 import {
   ANALYZE_MARKET_PARAMETERS,
   ANONYMOUS_METHODS,
-  DEFI_BUILD_ACTIONS,
-  DEFI_SLIPPAGE_DEFAULT_BPS,
-  DEFI_SLIPPAGE_MAX_BPS,
   DEFAULT_TOOL_RATE_LIMIT,
   IDEMPOTENCY_KEY_MAX_LEN,
   MCP_PROTOCOL_VERSION,
@@ -29,12 +26,7 @@ import {
   PROTECTION_TOOL_RATE_LIMIT,
   TOOLS,
   anonymousDiscovery,
-  clampSlippageBps,
-  isEvmTokenAddress,
-  isWalletAddress,
-  normalizeDefiChainId,
   normalizeIdempotencyKey,
-  parseDefiAmount,
   protectedResourceDoc,
   rpcAuthChallenge,
   rpcError,
@@ -136,7 +128,7 @@ Deno.test("mcp tools: read_news_brief reuses the shared chat schema (no copy)", 
   const news = byName("read_news_brief");
   assert.equal(news.description, NEWS_BRIEF_DESCRIPTION);
   assert.equal(news.inputSchema, NEWS_BRIEF_PARAMETERS);
-  // External RSS fetch: open-world read, same as the defi reader.
+  // External RSS fetch: open-world read, same as the onchain reader.
   assert.equal(news.annotations?.readOnlyHint, true);
   assert.equal(news.annotations?.openWorldHint, true);
   // Pair is optional — omit it for all three assets. Source, limit and
@@ -484,19 +476,14 @@ Deno.test("mcp hardening: selectors are allowlisted and bounded", () => {
   assert.equal(validateWalletsCsv("not-an-address").ok, false);
 });
 
-Deno.test("mcp hardening: defi builders are allowlisted and bounded", () => {
-  assert.ok(!(DEFI_BUILD_ACTIONS as readonly string[]).includes("drain"));
-  const eth = normalizeDefiChainId("ethereum");
-  if (!eth.ok || eth.chainId !== "1") throw new Error("ethereum slug must map to chain 1");
-  assert.equal(normalizeDefiChainId("999").ok, false);
-  assert.equal(parseDefiAmount("1.5"), 1.5);
-  assert.equal(parseDefiAmount("-1"), null);
-  assert.equal(parseDefiAmount("1e13"), null);
-  assert.equal(clampSlippageBps(5000), DEFI_SLIPPAGE_MAX_BPS);
-  assert.equal(clampSlippageBps(-5), DEFI_SLIPPAGE_DEFAULT_BPS);
-  assert.equal(isWalletAddress(`0x${"ab".repeat(20)}`), true);
-  assert.equal(isWalletAddress("nope"), false);
-  assert.equal(isEvmTokenAddress("0x0000000000000000000000000000000000000000"), true);
+Deno.test("mcp tools: the DeFi surface is retired (no read_defi / build_defi_tx)", () => {
+  const names = tools.map((t) => t.name);
+  for (const gone of ["read_defi", "build_defi_tx"]) {
+    if (names.includes(gone)) throw new Error(`retired DeFi tool is still exposed: ${gone}`);
+  }
+  // Removing two tools must not empty the surface: the harness keeps every
+  // read + propose + execute tool it shipped with.
+  if (names.length < 12) throw new Error(`tool surface shrank unexpectedly (${names.length} tools)`);
 });
 
 Deno.test("mcp hardening: central schema validation rejects bad shapes", () => {

@@ -41,21 +41,14 @@ import { requireYoloEligible } from "../_shared/execute-guard.ts";
 import { buildInsightsSnapshot } from "../_shared/insights-snapshot.ts";
 import { TOOLS, anonymousDiscovery, callEdge, rpcError, rpcOk, toolError, toolOk, protectedResourceDoc, rpcAuthChallenge, MCP_PROTOCOL_VERSION, MCP_SERVER_INFO } from "./tools.ts";
 import {
-  DEFI_BUILD_ACTIONS,
   GATEWAY_RATE_LIMIT,
-  MAX_DEFI_AMOUNT,
   MAX_PROPOSAL_JEV_CHARS,
   MAX_PROPOSAL_QUESTION_CHARS,
   MAX_PROPOSAL_RATIONALE_CHARS,
   MAX_PROPOSAL_THESIS_CHARS,
-  clampSlippageBps,
   internalErrorText,
-  isEvmTokenAddress,
-  isWalletAddress,
   logServer,
   newCorrelationId,
-  normalizeDefiChainId,
-  parseDefiAmount,
   toolRateLimitFor,
   upstreamErrorText,
   validateArgsAgainstSchema,
@@ -98,7 +91,6 @@ import {
   type ReadDeps,
   type ReadEdgeFn,
 } from "../agent-chat/read-tools.ts";
-import { executeDefiRead } from "./defi.ts";
 import { buildWalletReads } from "./onchain-reads.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
 
@@ -1674,10 +1666,6 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             body.id, args,
           );
         }
-        if (name === "read_defi") {
-          const payload = await executeDefiRead(args, readDeps);
-          return readResult(body.id, "upstream: defi read failed", payload);
-        }
         if (name === "read_news_brief") {
           // Shared keyword-matched headlines reader (same RSS fan-out +
           // clustering as agent-chat). Optional pair narrows to one asset;
@@ -1721,113 +1709,6 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             logServer(corr, "get_insights threw:", e instanceof Error ? e.message : e);
             return toolError(body.id, internalErrorText(corr));
           }
-        }
-        if (name === "build_defi_tx") {
-          const actionRaw = typeof args.action === "string" ? args.action.toLowerCase().trim() : "";
-          if (!(DEFI_BUILD_ACTIONS as readonly string[]).includes(actionRaw)) {
-            return toolError(body.id, `validation: build_defi_tx action must be ${(DEFI_BUILD_ACTIONS as readonly string[]).join("|")}`);
-          }
-          const investmentId = typeof args.investmentId === "string" ? args.investmentId.trim() : "";
-          if (!investmentId) {
-            return toolError(body.id, "validation: build_defi_tx requires investmentId");
-          }
-          if (investmentId.length > 128) {
-            return toolError(body.id, "validation: build_defi_tx investmentId too long (max 128 chars)");
-          }
-          const actionMap: Record<string, string> = {
-            supply: "transaction/deposit",
-            redeem: "transaction/redeem",
-            borrow: "transaction/deposit",
-            repay: "transaction/redeem",
-            claim: "transaction/claim",
-            quote_lp: "transaction/lp-add/calculate",
-          };
-          const edgeAction = actionMap[actionRaw];
-          if (!edgeAction) {
-            return toolError(body.id, `validation: build_defi_tx action must be ${(DEFI_BUILD_ACTIONS as readonly string[]).join("|")}`);
-          }
-          const walletAddress = typeof args.walletAddress === "string" ? args.walletAddress.trim() : "";
-          if (edgeAction !== "transaction/lp-add/calculate" && !walletAddress) {
-            return toolError(body.id, `validation: build_defi_tx action=${actionRaw} requires walletAddress`);
-          }
-          if (walletAddress && !isWalletAddress(walletAddress)) {
-            return toolError(body.id, "validation: build_defi_tx walletAddress must be a 0x address (40 hex) or a base58 Solana address");
-          }
-          const amountRaw = typeof args.amount === "string" ? args.amount.trim()
-            : typeof args.amount === "number" ? args.amount : "";
-          if (edgeAction !== "transaction/claim" && (amountRaw === "" || amountRaw == null)) {
-            return toolError(body.id, `validation: build_defi_tx action=${actionRaw} requires amount`);
-          }
-          let amount: number | null = null;
-          if (edgeAction !== "transaction/claim") {
-            amount = parseDefiAmount(amountRaw);
-            if (amount === null) {
-              return toolError(body.id, `validation: build_defi_tx amount must be a positive number up to ${MAX_DEFI_AMOUNT}`);
-            }
-          }
-          const tokenIn = typeof args.tokenAddress === "string" && args.tokenAddress.trim()
-            ? args.tokenAddress.trim()
-            : "0x0000000000000000000000000000000000000000";
-          if (!isEvmTokenAddress(tokenIn)) {
-            return toolError(body.id, "validation: build_defi_tx tokenAddress must be a 0x address (40 hex)");
-          }
-          const tokenAddress = tokenIn;
-          const chainCheck = normalizeDefiChainId(args.chainId);
-          if (!chainCheck.ok) {
-            return toolError(body.id, `validation: build_defi_tx: ${chainCheck.error}`);
-          }
-          const binanceChainId = chainCheck.chainId;
-          const slippageBps = clampSlippageBps(args.slippageBps);
-          const simulate = args.simulate !== false;
-          const amountStr = amount === null ? "" : String(amount);
-          const params: Record<string, unknown> =
-            edgeAction === "transaction/lp-add/calculate"
-              ? {
-                  investmentId,
-                  tokenAddress,
-                  amount: amountStr,
-                  priceRange: ["0.85", "1.15"],
-                }
-              : edgeAction === "transaction/redeem"
-              ? {
-                  address: walletAddress,
-                  investmentId,
-                  binanceChainId,
-                  token: { tokenAddress, amount: amountStr },
-                  slippageBps,
-                  simulate,
-                }
-              : edgeAction === "transaction/claim"
-              ? {
-                  address: walletAddress,
-                  claimType: "REWARD_INVESTMENT",
-                  investmentId,
-                  binanceChainId,
-                  simulate,
-                }
-              : {
-                  address: walletAddress,
-                  investmentId,
-                  binanceChainId,
-                  tokenList: [{ tokenAddress, amount: amountStr }],
-                  slippageBps,
-                  simulate,
-                };
-          const buildRes = await readEdge("binance-defi", {
-            action: edgeAction,
-            params,
-          }, 25000);
-          if (!buildRes.ok) {
-            logServer(corr, `binance-defi ${edgeAction} failed:`, JSON.stringify(buildRes).slice(0, 2000));
-            return toolError(body.id, upstreamErrorText(corr));
-          }
-          return toolOk(body.id, {
-            action: actionRaw,
-            edgeAction,
-            investmentId,
-            observedAt: new Date().toISOString(),
-            result: buildRes.json,
-          });
         }
         return toolError(body.id, `validation: Unknown tool: ${name ?? "(missing)"}`);
       } catch (e) {
