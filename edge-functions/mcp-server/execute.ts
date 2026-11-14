@@ -7,6 +7,10 @@
 import { resolveOrderTarget, toProxyOrder } from "../_shared/order-resolve.ts";
 import type { ConnectionAdmin } from "../_shared/order-resolve.ts";
 import { atr, checkMinMove, estimateRoundTrip, sizeFromRisk, stopFromAtr } from "../_shared/trade-economics.ts";
+// The ONE limit-vs-mark rule: the app's autonomous path enforces it at
+// agent-chat/execute.ts, and the harness inherits the same module rather than
+// forking a second threshold (C5-05, audit F3).
+import { limitTooFarFromMark, orderNotional, MAX_AUTONOMOUS_LIMIT_DEVIATION } from "../_shared/order-pricing.ts";
 import {
   logServer,
   newCorrelationId,
@@ -191,19 +195,31 @@ export async function handleExecuteTrade(
   // unverifiable leg refuses with the cause named — never a guess.
   let sizing: Record<string, unknown> | null = null;
   let entryPx: number | null = null;
+  let markPx: number | null = null;
   const priceArg = typeof args.price === "string" && args.price.trim() !== "" ? Number(args.price) : NaN;
   if (Number.isFinite(priceArg) && priceArg > 0) entryPx = priceArg;
+  // Live mark via cex-proxy — the reference for the ATR stop, the limit-vs-mark
+  // guard and the notional estimate. Null when unreadable (never a guess).
+  const readMark = async (): Promise<number | null> => {
+    try {
+      const tk = await callEdge(supaUrl, authHeader, "cex-proxy", {
+        action: "ticker", exchange: target.exchange, symbol: pairStr,
+        category: marketKind === "futures" ? "linear" : "spot",
+      }, 20000) as { price?: unknown };
+      const live = Number((tk as { price?: unknown })?.price);
+      return Number.isFinite(live) && live > 0 ? live : null;
+    } catch {
+      return null;
+    }
+  };
   if (riskArg != null || stopArg != null) {
     // Reference price for economics math (limit price preferred).
     if (entryPx == null) {
-      try {
-        const tk = await callEdge(supaUrl, authHeader, "cex-proxy", {
-          action: "ticker", exchange: target.exchange, symbol: pairStr,
-          category: marketKind === "futures" ? "linear" : "spot",
-        }, 20000) as { price?: unknown };
-        const live = Number((tk as { price?: unknown })?.price);
-        if (Number.isFinite(live) && live > 0) entryPx = live;
-      } catch { /* fall through to fail-closed below */ }
+      const live = await readMark();
+      if (live != null) {
+        entryPx = live;
+        markPx = live;
+      }
     }
     if (entryPx == null) {
       return toolError(id, "upstream: execute_trade cannot price fee economics — live ticker unreadable and no limit price given");
@@ -284,6 +300,24 @@ export async function handleExecuteTrade(
   if (!amount || !Number.isFinite(parseFloat(amount)) || parseFloat(amount) <= 0) {
     return toolError(id, "validation: execute_trade needs amount > 0 in base units (or risk_usd to size from risk)");
   }
+  // C5-05: an autonomous limit priced far from the mark is a cap bypass in
+  // waiting — the venue fills at the book, not at the limit (security audit
+  // F3). Same rule, same module and same wording as the app's autonomous
+  // path (agent-chat/execute.ts). A null mark is not "too far": the venue's
+  // own price checks still run, and refusing every limit on a ticker blip
+  // would block legitimate entries.
+  if (explicitType === "limit") {
+    if (markPx == null) markPx = await readMark();
+    if (limitTooFarFromMark(priceArg > 0 ? priceArg : null, markPx)) {
+      const pct = Math.round(MAX_AUTONOMOUS_LIMIT_DEVIATION * 100);
+      return toolError(id, `validation: execute_trade limit price is more than ${pct}% from the live mark — autonomous execution refuses it`);
+    }
+  }
+  // Risk-priced notional: the WORSE of the limit and the live mark, so a
+  // marketable limit cannot under-state exposure (the same orderNotional the
+  // app sizes caps with). Null price → null estimate, never a guess.
+  const qtyNum = parseFloat(amount);
+  const notionalUsd = orderNotional(qtyNum, priceArg > 0 ? priceArg : null, markPx);
   // TP side check (fail-closed when the entry price is known): a TP on the
   // wrong side of the entry would trigger instantly as a market st-order.
   // When entryPx is unknown here, cex-proxy re-checks against its own
@@ -403,5 +437,10 @@ export async function handleExecuteTrade(
     ...(typeof out === "object" && out !== null ? out as Record<string, unknown> : { result: out }),
     ...(feeEconomics != null ? { feeEconomics } : {}),
     ...(sizing ? { sizing } : {}),
+    notionalEstimate: {
+      notionalUsd,
+      limitPrice: priceArg > 0 ? priceArg : null,
+      livePrice: markPx,
+    },
   });
 }
