@@ -16,6 +16,7 @@ import {
   ANALYZE_MARKET_PARAMETERS,
   ANONYMOUS_METHODS,
   DEFAULT_TOOL_RATE_LIMIT,
+  HARNESS_READ_LIVE_DATUM_PARAMETERS,
   IDEMPOTENCY_KEY_MAX_LEN,
   MCP_PROTOCOL_VERSION,
   MCP_SERVER_INFO,
@@ -107,7 +108,33 @@ Deno.test("mcp tools: names are unique and the surface stays complete", () => {
 });
 
 Deno.test("mcp tools: read transports reuse the shared chat schemas (no copies)", () => {
-  assert.equal(byName("read_live_datum").inputSchema, READ_LIVE_DATUM_PARAMETERS);
+  // read_live_datum is the shared chat schema FIELD FOR FIELD, plus exactly
+  // one harness-only field: the legacy withExits flag older CLI versions
+  // still send (R1 deleted it from the app schema, PV-24). Pinned as a
+  // wrapper, never a fork.
+  const live = byName("read_live_datum").inputSchema;
+  assert.equal(live, HARNESS_READ_LIVE_DATUM_PARAMETERS);
+  assert.equal(live.type, READ_LIVE_DATUM_PARAMETERS.type);
+  assert.equal(live.additionalProperties, READ_LIVE_DATUM_PARAMETERS.additionalProperties);
+  assert.deepEqual(live.required ?? [], READ_LIVE_DATUM_PARAMETERS.required);
+  const sharedProps = READ_LIVE_DATUM_PARAMETERS.properties as Record<string, unknown>;
+  const liveProps = live.properties as Record<string, unknown>;
+  for (const key of Object.keys(sharedProps)) {
+    assert.deepEqual(
+      liveProps[key],
+      sharedProps[key],
+      `read_live_datum drifts from the shared chat schema at ${key}`,
+    );
+  }
+  const extra = Object.keys(liveProps).filter((k) => !(k in sharedProps));
+  assert.deepEqual(
+    extra.filter((k) => k !== "withExits"),
+    [],
+    "withExits must be the only harness-only read_live_datum field",
+  );
+  // ...and it stays accepted even after R1 deletes it from the shared object.
+  assert.equal(validateArgsAgainstSchema(live, { kind: "positions", withExits: true }), null);
+
   assert.equal(byName("read_diary_day").description, READ_DIARY_DAY_DESCRIPTION);
   assert.equal(byName("read_diary_day").inputSchema, READ_DIARY_DAY_PARAMETERS);
   assert.equal(byName("read_risk_limits").description, READ_RISK_LIMITS_DESCRIPTION);
@@ -516,11 +543,16 @@ Deno.test("mcp hardening: central schema validation rejects bad shapes", () => {
 
 Deno.test("mcp hardening: read_live_datum accepts legacy withExits flag", () => {
   // Older CLI versions (daemon/loop/market/watchdog/heat/monitor) send
-  // withExits:true on positions reads. The flag is accepted for backward
-  // compatibility; exits enrichment is always on for positions.
+  // withExits:true on positions reads. R1 deleted the flag from the shared
+  // chat schema, so the harness pins its own wrapper: accepted for backward
+  // compatibility, exits enrichment is always on for positions.
+  const harnessSchema = HARNESS_READ_LIVE_DATUM_PARAMETERS;
+  assert.equal(validateArgsAgainstSchema(harnessSchema, { kind: "positions", withExits: true }), null);
+  assert.equal(validateArgsAgainstSchema(harnessSchema, { kind: "positions" }), null);
+  // The live catalog entry carries the wrapper, so a CLI call still passes
+  // the central schema check.
   const schema = byName("read_live_datum").inputSchema;
   assert.equal(validateArgsAgainstSchema(schema, { kind: "positions", withExits: true }), null);
-  assert.equal(validateArgsAgainstSchema(schema, { kind: "positions" }), null);
 });
 
 Deno.test("mcp auth discovery: protected-resource doc + 401 challenge shape", async () => {

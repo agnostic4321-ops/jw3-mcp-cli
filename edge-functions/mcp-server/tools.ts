@@ -84,13 +84,47 @@ export const ANALYZE_MARKET_PARAMETERS = {
   required: ["family"], additionalProperties: false,
 };
 
+/**
+ * The harness `read_live_datum` schema: the shared chat schema FIELD FOR
+ * FIELD plus the one legacy flag older CLI versions still send.
+ *
+ * R1 deleted `withExits` from the app's READ_LIVE_DATUM_PARAMETERS, so a
+ * harness that re-used the shared object would start rejecting every
+ * daemon/loop/market/watchdog/heat/monitor call after the next sync. This
+ * wrapper is the compat layer (PV-24) — it is NOT a fork: every other field
+ * is the shared object by reference.
+ *
+ * The annotation is structural on purpose: `typeof READ_LIVE_DATUM_PARAMETERS`
+ * would re-narrow the moment the shared object drops the flag, which is
+ * exactly what this wrapper must survive.
+ */
+export const HARNESS_READ_LIVE_DATUM_PARAMETERS: {
+  type: string;
+  properties: Record<string, unknown>;
+  required: string[];
+  additionalProperties: boolean;
+} = {
+  ...READ_LIVE_DATUM_PARAMETERS,
+  properties: {
+    ...READ_LIVE_DATUM_PARAMETERS.properties,
+    withExits: {
+      type: "boolean",
+      // Keep the shared copy's wording while it still exists; fall back to the
+      // same explanation after R1 removes it.
+      description: (READ_LIVE_DATUM_PARAMETERS.properties as Record<string, { description?: string }>)
+          .withExits?.description ??
+        "Accepted for backward compatibility (older CLI versions send it): positions reads always carry their resting venue-native exit legs as exits[] with TP/SL triggers across all CEX venues, or exitsUnknown:true when the stops book could not be read. Other kinds ignore it.",
+    },
+  },
+};
+
 export const TOOLS = [
   {
     name: "read_live_datum",
     title: "Read live CEX datum",
     annotations: { readOnlyHint: true, openWorldHint: true },
     description: READ_LIVE_DATUM_DESCRIPTION,
-    inputSchema: READ_LIVE_DATUM_PARAMETERS,
+    inputSchema: HARNESS_READ_LIVE_DATUM_PARAMETERS,
   },
   {
     name: "analyze_market",
