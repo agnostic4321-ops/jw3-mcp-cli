@@ -28,6 +28,7 @@ import {
   toolOk,
   type ToolCtx,
 } from "./tools.ts";
+import { claimExecuteIdempotency, isDedupedFill } from "../_shared/execute-guard.ts";
 import { recordExecutionTrail } from "./proposal-store.ts";
 
 /** Idempotency window: replays within 10 minutes of the first attempt. */
@@ -147,19 +148,36 @@ export async function handleExecuteTrade(
   // Per-INTENT dedupe: a retry under the same key replays the recorded
   // fill instead of dispatching again. Unknown prior outcomes fail
   // closed so a retry can never double-fill after an ambiguous attempt.
-  if (idempotencyKey) {
-    const prior = await findPriorExecuteOutcome(admin, userId, idempotencyKey);
+  const replayPrior = (prior: PriorOutcome, key: string): Response | null => {
     if (prior === "unreadable") {
       logServer(corr, "idempotency lookup unreadable; failing closed");
       return toolError(id, `blocked: execute_trade idempotency unavailable (ref ${corr})`);
     }
     if (prior && prior.status === "executed") {
       const prev = (prior.result && typeof prior.result === "object" ? prior.result as Record<string, unknown> : { result: prior.result });
-      return toolOk(id, { ...prev, deduped: true, idempotency_key: idempotencyKey });
+      return toolOk(id, { ...prev, deduped: true, idempotency_key: key });
     }
     if (prior && prior.status === "unknown") {
-      logServer(corr, `idempotency key ${idempotencyKey} has an ambiguous prior attempt; failing closed`);
+      logServer(corr, `idempotency key ${key} has an ambiguous prior attempt; failing closed`);
       return toolError(id, `blocked: execute_trade already attempted under this idempotency key (ref ${corr})`);
+    }
+    return null;
+  };
+  if (idempotencyKey) {
+    const priorReplay = replayPrior(await findPriorExecuteOutcome(admin, userId, idempotencyKey), idempotencyKey);
+    if (priorReplay) return priorReplay;
+    // C5-07: the lookup above is read-then-act — two isolates that both read a
+    // miss would both dispatch. The UNIQUE-table first-claim is the arbiter
+    // the app path already uses (claimExecuteIdempotency); a rival claim is a
+    // HINT, not a verdict: replay its recorded fill, fail closed on its
+    // ambiguous one, and otherwise fall through — it may still be in-flight
+    // or blocked before the venue, and the venue-level claim arbitrates the
+    // dispatch itself. Never throws (fail-open on store trouble, where the
+    // lookup above already fails closed).
+    const claim = await claimExecuteIdempotency(admin, idempotencyKey, "mcp-server");
+    if (claim.deduped) {
+      const racedReplay = replayPrior(await findPriorExecuteOutcome(admin, userId, idempotencyKey), idempotencyKey);
+      if (racedReplay) return racedReplay;
     }
   }
   // Same resolution as chat YOLO: model speaks {exchange, pair,
@@ -367,6 +385,17 @@ export async function handleExecuteTrade(
   } catch (e) {
     logServer(corr, "execute_trade order rejected:", e instanceof Error ? e.message : e);
     return toolError(id, upstreamErrorText(corr));
+  }
+  // A venue-level deduped stub is NOT a fill (app doctrine, `isDedupedFill`):
+  // cex-proxy's UNIQUE claim already dispatched this intent. Logging it as
+  // `executed` and trailing it would show a phantom fill in the Diary, so
+  // answer `deduped` and write nothing — the winner's own row is the record.
+  if (isDedupedFill(out)) {
+    return toolOk(id, {
+      deduped: true,
+      idempotency_key: idempotencyKey ?? null,
+      result: out,
+    });
   }
   // Fee estimate + min-move ride the result: the proxy attaches
   // feeEconomics on placeOrder; recompute locally only when it did

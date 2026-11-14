@@ -140,3 +140,43 @@ Deno.test("execute_trade: a limit within 20% of the mark dispatches and reports 
   const estimate = out.notionalEstimate as Row;
   assert.equal(estimate.notionalUsd, 50, "notional prices at the WORSE of limit (95) and mark (100)");
 });
+
+Deno.test("execute_trade: a rival idempotency claim (23505) replays instead of dispatching twice", async () => {
+  // The replay lookup is read-then-act: two isolates can both read a miss.
+  // The UNIQUE-table claim is the arbiter, so the second submit's claim hits
+  // 23505 and its re-run of the outcome lookup finds the winner's fill.
+  const admin = fakeAdmin({
+    priorOutcomes: [[], [], [{ status: "executed", result: { orderId: "order-1" } }]],
+    claims: ["ok", "23505"],
+  });
+  const edge = fakeEdge();
+  const args = { ...TICKET, type: "market", idempotency_key: "retry-key" };
+
+  const res1 = await handleExecuteTrade(ctxFor(admin, edge), "id-1", { ...args }) as Response;
+  const out1 = await toolPayload(res1);
+  assert.equal(out1.__isError, false, `first submit must dispatch: ${JSON.stringify(out1)}`);
+
+  const res2 = await handleExecuteTrade(ctxFor(admin, edge), "id-2", { ...args }) as Response;
+  const out2 = await toolPayload(res2);
+  assert.equal(out2.__isError, false, "a deduped retry is a success, not an error");
+  assert.equal(out2.deduped, true, "the second submit replays the winner's fill");
+  assert.equal(edge.dispatched().length, 1, "the second submit must never reach the venue");
+  const claims = admin.inserts.filter((i) => i.table === "idempotency_keys");
+  assert.equal(claims.length, 2, "every keyed submit claims exactly once");
+});
+
+Deno.test("execute_trade: a {deduped:true} venue stub is never logged as executed and writes no trail", async () => {
+  const admin = fakeAdmin();
+  const edge = fakeEdge({ edge: { placeOrder: { deduped: true, idempotency_key: "stub-key" } } });
+  const res = await handleExecuteTrade(ctxFor(admin, edge), "id-3", {
+    ...TICKET,
+    type: "market",
+    idempotency_key: "stub-key",
+  }) as Response;
+  const out = await toolPayload(res);
+  assert.equal(out.__isError, false);
+  assert.equal(out.deduped, true, "the stub is reported as deduped");
+  assert.equal(out.idempotency_key, "stub-key");
+  assert.equal(admin.inserts.filter((i) => i.table === "agent_action_log").length, 0, "a stub is not a fill: no executed row");
+  assert.equal(admin.inserts.filter((i) => i.table === "agent_analyses").length, 0, "a stub writes no diary trail");
+});
