@@ -189,7 +189,7 @@ describe("top-level help is the command registry", () => {
 
   it("advertises nothing retired", async () => {
     const r = await runHelp(["--help"]);
-    for (const retired of ["harness", "vote", "oracle", "committee", "score", "supervise"]) {
+    for (const retired of ["harness", "vote", "oracle", "committee", "score", "supervise", "defi"]) {
       assert.ok(!new RegExp(`^ {2}jw3 ${retired}( |$)`, "m").test(r.stdout), `help must not advertise ${retired}`);
     }
   });
@@ -243,7 +243,7 @@ describe("help wins over a full ticket (the defect this lane fixes)", () => {
   });
 
   it("an unregistered command with --help is still unknown (exit 2, no usage)", async () => {
-    for (const retired of ["harness", "vote", "oracle", "committee", "score"]) {
+    for (const retired of ["harness", "vote", "oracle", "committee", "score", "defi"]) {
       const r = await runHelp([retired, "--help"]);
       assert.equal(r.exit, 2, `jw3 ${retired} --help`);
       assert.match(r.stderr, new RegExp(`Unknown command: ${retired}`));

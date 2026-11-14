@@ -69,13 +69,6 @@ import { cmdLoop } from "./commands/loop.js";
 import { cmdReserveSweep } from "./commands/reserve.js";
 import { cmdReconcile } from "./commands/reconcile.js";
 import { cmdHeat } from "./commands/heat.js";
-import {
-  DEFI_USAGE,
-  cmdDefiBuild,
-  cmdDefiMarkets,
-  cmdDefiPositions,
-  cmdDefiProtocols,
-} from "./commands/defi.js";
 import { clampInt, flagAny, flagOf, needNum, needNumAny, numAny, numOf, posAny, posOf, refusePaperFlag } from "./args.js";
 import { helpFor, renderHelp } from "./help.js";
 
@@ -1642,83 +1635,6 @@ export const ROUTES: CliRoute[] = [
         },
         { yes: g.rest.includes("--yes"), json: g.json, url: g.url, pat: g.pat },
       );
-      return;
-    },
-  },
-  {
-    match: (cmd, sub) => cmd === "defi",
-    run: async (cmd, sub, tail) => {
-      const g = globals(tail);
-      const limitRaw = flagOf(g.rest, "--limit");
-      const limit = limitRaw !== undefined ? Number(limitRaw) : undefined;
-      if (limit !== undefined && (!Number.isFinite(limit) || limit < 1)) {
-        console.error(`Bad --limit: ${JSON.stringify(limitRaw)} is not a usable number — nothing was called.`);
-        process.exitCode = 2;
-        return;
-      }
-      if (sub === "protocols") {
-        await cmdDefiProtocols({
-          chain: flagOf(g.rest, "--chain"),
-          category: flagOf(g.rest, "--category"),
-          limit,
-          json: g.json,
-          url: g.url,
-          pat: g.pat,
-        });
-        return;
-      }
-      if (sub === "markets" || sub === "investments") {
-        const minApyRaw = flagOf(g.rest, "--min-apy");
-        const minApy = minApyRaw !== undefined ? Number(minApyRaw) : undefined;
-        if (minApy !== undefined && (!Number.isFinite(minApy) || minApy < 0)) {
-          console.error(`Bad --min-apy: ${JSON.stringify(minApyRaw)} is not a usable number — nothing was called.`);
-          process.exitCode = 2;
-          return;
-        }
-        await cmdDefiMarkets({
-          chain: flagOf(g.rest, "--chain"),
-          protocol: flagOf(g.rest, "--protocol"),
-          token: flagOf(g.rest, "--token"),
-          category: flagOf(g.rest, "--category"),
-          minApy,
-          limit,
-          json: g.json,
-          url: g.url,
-          pat: g.pat,
-        });
-        return;
-      }
-      if (sub === "positions") {
-        await cmdDefiPositions({
-          wallet: flagOf(g.rest, "--wallet"),
-          chain: flagOf(g.rest, "--chain"),
-          protocol: flagOf(g.rest, "--protocol"),
-          json: g.json,
-          url: g.url,
-          pat: g.pat,
-        });
-        return;
-      }
-      if (sub === "quote-lp" || sub === "build") {
-        const slipRaw = flagOf(g.rest, "--slippage-bps");
-        const slippageBps = slipRaw !== undefined ? Number(slipRaw) : undefined;
-        await cmdDefiBuild({
-          action: sub === "quote-lp" ? "quote_lp" : (flagOf(g.rest, "--action") ?? ""),
-          investmentId: flagOf(g.rest, "--investment-id") ?? "",
-          walletAddress: flagOf(g.rest, "--wallet"),
-          amount: flagOf(g.rest, "--amount"),
-          tokenAddress: flagOf(g.rest, "--token-address"),
-          chain: flagOf(g.rest, "--chain"),
-          slippageBps,
-          simulate: !g.rest.includes("--no-simulate"),
-          json: g.json,
-          url: g.url,
-          pat: g.pat,
-        });
-        return;
-      }
-      console.error(DEFI_USAGE);
-      process.exitCode = 2;
       return;
     },
   },

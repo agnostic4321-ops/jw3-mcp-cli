@@ -87,6 +87,26 @@ describe("dispatch pins (table-driven index.ts)", () => {
     assert.ok(!r.stderr.includes("jw3 supervise --trail"), "help must not advertise the deleted command");
   });
 
+  it("retired defi falls through to the normal unknown-command help", () => {
+    // The MCP DeFi tools (read_defi / build_defi_tx) are retired, so the CLI
+    // command that wrapped them must be gone too: no route, no usage, and the
+    // standard unknown-command answer instead of a dead-end subcommand.
+    const retired: [string[], string][] = [
+      [["defi"], "Unknown command: defi"],
+      [["defi", "protocols"], "Unknown command: defi protocols"],
+      [["defi", "quote-lp", "--investment-id", "x", "--amount", "1"], "Unknown command: defi quote-lp"],
+    ];
+    for (const [args, want] of retired) {
+      const r = runCli(args);
+      assert.equal(r.exit, 2, args.join(" "));
+      assert.ok(r.stderr.includes(want), `${args.join(" ")}: want ${JSON.stringify(want)}`);
+      assert.match(r.stderr, /jw3 — JW3\.ai command line/, args.join(" "));
+      assert.ok(!r.stderr.includes("jw3 defi protocols ["), `${args.join(" ")}: the retired usage must not print`);
+    }
+    const help = runCli(["--help"]).stdout;
+    assert.ok(!help.includes("jw3 defi"), "top-level help must not advertise the retired command");
+  });
+
   it("retired OQ-09 commands fall through to the normal unknown-command help", () => {
     const retired: [string[], string][] = [
       [["vote", "--pair", "SOL/USDT"], "Unknown command: vote"],
