@@ -476,6 +476,21 @@ Deno.test("mcp hardening: selectors are allowlisted and bounded", () => {
   assert.equal(validateWalletsCsv("not-an-address").ok, false);
 });
 
+Deno.test("mcp tools: read_onchain_balances is a DEPRECATED-marked alias of read_live_datum", () => {
+  const alias = byName("read_onchain_balances");
+  // Kept for older CLIs (D23) but marked, so a new caller routes to the one
+  // read surface: it is the same reader as read_live_datum kind=onchain.
+  assert.ok(
+    alias.description.startsWith("DEPRECATED — "),
+    `read_onchain_balances must start with "DEPRECATED — " (got: ${alias.description.slice(0, 40)})`,
+  );
+  assert.ok(
+    alias.description.includes("read_live_datum kind=onchain"),
+    "the deprecation marker must name the replacement",
+  );
+  assert.equal(alias.annotations?.readOnlyHint, true);
+});
+
 Deno.test("mcp tools: the DeFi surface is retired (no read_defi / build_defi_tx)", () => {
   const names = tools.map((t) => t.name);
   for (const gone of ["read_defi", "build_defi_tx"]) {
