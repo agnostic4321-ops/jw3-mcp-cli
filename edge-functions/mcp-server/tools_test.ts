@@ -815,6 +815,25 @@ Deno.test("mcp anonymous discovery: POST path gates before any network/database 
   }
 });
 
+Deno.test("mcp annotations: additive writers are not destructive, set_exits is idempotent", () => {
+  // These three ADD rows (a diary note, the daily risk counters, the daily
+  // brief) and overwrite/delete nothing, so destructiveHint must be false.
+  for (const name of ["propose_diary_note", "reconcile_realized_pnl", "daily_prep"]) {
+    const tool = byName(name);
+    assert.equal(
+      tool.annotations?.destructiveHint,
+      false,
+      `${name} only adds rows — destructiveHint must be false`,
+    );
+  }
+  // Arming the same SL/TP twice leaves the same two legs, never a second set.
+  assert.equal(
+    byName("set_exits").annotations?.idempotentHint,
+    true,
+    "set_exits replaces the pair's exits, never stacks them: idempotentHint is true",
+  );
+});
+
 Deno.test("mcp annotations: every tool has annotations and a non-empty description", () => {
   for (const t of tools) {
     assert.ok(typeof t.title === "string" && t.title.trim().length > 0, `${t.name} needs a title`);

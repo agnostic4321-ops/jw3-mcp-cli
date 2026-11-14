@@ -139,7 +139,8 @@ export const TOOLS = [
   {
     name: "propose_diary_note",
     title: "Propose diary note",
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    // Additive diary write: appends/replaces one note, deletes nothing.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     description: "Append (default) or replace a markdown note on one diary day (diary_day_notes upsert — the same append/replace write the agent-chat approval path and daily_prep perform). Diary-only: never executes a trade, never moves funds. Needs the trade:propose scope (PAT).",
     inputSchema: { type: "object", properties: {
       day: { type: "string", description: "Day in YYYY-MM-DD format (default today UTC)" },
@@ -237,7 +238,7 @@ export const TOOLS = [
   {
     name: "set_exits",
     title: "Arm position exits",
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     description: "Arm or replace venue-native SL and/or TP on an open CEX position (spot or futures across binance, bybit, okx, kucoin, gateio, mexc, bitget, bingx, coinbase, kraken). Clears existing stops on the pair and arms the new legs sized against the live position. Needs trade:execute + YOLO eligibility.",
     inputSchema: { type: "object", properties: {
       exchange: { type: "string", description: "CEX slug, e.g. binance, bybit, okx, kucoin, gateio, mexc, bitget, bingx, coinbase, kraken" },
@@ -293,7 +294,7 @@ export const TOOLS = [
     title: "Reconcile realized PnL against the daily loss cap",
     // NOT read-only: it writes the daily risk counters. It never places
     // an order and never moves funds.
-    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     description: RECONCILE_REALIZED_PNL_DESCRIPTION,
     inputSchema: RECONCILE_REALIZED_PNL_PARAMETERS,
   },
@@ -307,7 +308,7 @@ export const TOOLS = [
   {
     name: "daily_prep",
     title: "Daily pre-trading brief",
-    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     description: "Build the morning brief (risk header, positions, 5-venue funding/OI, liquidation proxy, macro 24h, regime, JEV bias per name) and record it as the day's 'Daily analysis' in the diary. Reads need mcp:read; the diary write needs trade:propose (or pass write:false for a dry run). Sections carry [DATA]/[PROXY]/[UNAVAILABLE] tags — gaps are never synthesized.",
     inputSchema: { type: "object", properties: {
       write: { type: "boolean", description: "Record into diary_day_notes (default true)" },
