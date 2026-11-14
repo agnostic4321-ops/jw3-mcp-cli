@@ -32,27 +32,44 @@ for d in "$SRC/supabase/functions/_shared" "$SRC/supabase/functions/agent-chat";
 done
 
 echo "→ syncing _shared + agent-chat from $SRC"
-for name in _shared agent-chat; do
-  rm -rf "$ROOT/edge-functions/$name"
-  mkdir -p "$ROOT/edge-functions/$name"
-  cp -R "$SRC/supabase/functions/$name/." "$ROOT/edge-functions/$name/"
-  # Test suites ride with the app repo; they are not part of the deploy bundle.
-  find "$ROOT/edge-functions/$name" -name '*_test.ts' -delete
+
+# _shared is imported as a unit by every harness function: copy it whole and
+# keep the byte-parity gate below.
+rm -rf "$ROOT/edge-functions/_shared"
+mkdir -p "$ROOT/edge-functions/_shared"
+cp -R "$SRC/supabase/functions/_shared/." "$ROOT/edge-functions/_shared/"
+# Test suites ride with the app repo; they are not part of the deploy bundle.
+find "$ROOT/edge-functions/_shared" -name '*_test.ts' -delete
+
+# agent-chat: vendor ONLY the closure mcp-server imports (C5-04). Copying the
+# whole directory shipped 4,174 lines unreachable from the harness (index.ts,
+# tools.ts, the prompt sections, …) and made every chat-side edit look like
+# harness drift. New imports need a name here, deliberately.
+AGENT_CHAT_FILES="read-tools.ts news-brief.ts predictions.ts jev-gate.ts"
+rm -rf "$ROOT/edge-functions/agent-chat"
+mkdir -p "$ROOT/edge-functions/agent-chat"
+for f in $AGENT_CHAT_FILES; do
+  cp "$SRC/supabase/functions/agent-chat/$f" "$ROOT/edge-functions/agent-chat/$f"
 done
 
 # Hash-parity: the materialized copies must be byte-identical to the
 # canonical sources (minus the stripped *_test.ts). A silent drift here
 # ships a stale harness surface, so fail closed instead of deploying it.
-for name in _shared agent-chat; do
-  if ! diff -rq -x '*_test.ts' -x '.DS_Store' \
-    "$SRC/supabase/functions/$name" "$ROOT/edge-functions/$name"; then
-    echo "❌ $name drift: materialized edge-functions/$name differs from $SRC/supabase/functions/$name" >&2
-    echo "   (excluding *_test.ts, which sync strips). Re-run the sync; if the" >&2
-    echo "   source moved on purpose, this gate confirms you saw the diff." >&2
+if ! diff -rq -x '*_test.ts' -x '.DS_Store' \
+  "$SRC/supabase/functions/_shared" "$ROOT/edge-functions/_shared"; then
+  echo "❌ _shared drift: materialized edge-functions/_shared differs from $SRC/supabase/functions/_shared" >&2
+  echo "   (excluding *_test.ts, which sync strips). Re-run the sync; if the" >&2
+  echo "   source moved on purpose, this gate confirms you saw the diff." >&2
+  exit 1
+fi
+for f in $AGENT_CHAT_FILES; do
+  if ! cmp -s "$SRC/supabase/functions/agent-chat/$f" "$ROOT/edge-functions/agent-chat/$f"; then
+    echo "❌ agent-chat/$f missing from the source or differs from $SRC/supabase/functions/agent-chat/$f" >&2
+    echo "   The sync allowlist (AGENT_CHAT_FILES) must name files the app repo has." >&2
     exit 1
   fi
 done
-echo "✅ hash-parity clean (edge-functions/{_shared,agent-chat} match the jw3_ai checkout)"
+echo "✅ hash-parity clean (edge-functions/_shared + the agent-chat allowlist match the jw3_ai checkout)"
 
 # The committed tools ride these shared modules — fail closed if a source
 # edit renames them instead of deploying a silently-stale surface.
