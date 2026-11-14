@@ -542,7 +542,7 @@ Deno.test("mcp auth discovery: protected-resource doc + 401 challenge shape", as
 
 Deno.test("mcp hardening: execute_trade declares every handled field", () => {
   const props = Object.keys(byName("execute_trade").inputSchema.properties ?? {});
-  for (const f of ["actor", "leverage", "marginMode", "clientOid", "idempotency_key", "type"]) {
+  for (const f of ["actor", "leverage", "marginMode", "clientOid", "idempotency_key", "type", "agentId"]) {
     if (!props.includes(f)) throw new Error(`execute_trade lost declared field: ${f}`);
   }
 });
@@ -551,9 +551,12 @@ Deno.test("mcp hardening: execute_trade field validators reject unknowns", () =>
   const good = validateExecuteTradeFields({
     exchange: "kucoin", pair: "BTC/USDT", side: "buy", actor: "machine",
     leverage: 5, marginMode: "cross", clientOid: "abc-123", type: "market", idempotency_key: "k1",
+    agentId: "a1",
   });
   if (!good.ok) throw new Error(`valid fields rejected: ${good.error}`);
   assert.equal(good.fields.actor, "machine");
+  // agentId rides verbatim; cex-proxy owns the ownership check (403 foreign).
+  assert.equal(good.fields.agentId, "a1");
   for (const bad of [
     { exchange: "kucoin", pair: "BTC/USDT", side: "buy", actor: "someone" },
     { exchange: "kucoin", pair: "BTC/USDT", side: "buy", leverage: 1000 },
@@ -561,6 +564,8 @@ Deno.test("mcp hardening: execute_trade field validators reject unknowns", () =>
     { exchange: "kucoin", pair: "BTC/USDT", side: "buy", clientOid: "bad oid!" },
     { exchange: "kucoin", pair: "BTC/USDT", side: "buy", type: "stop" },
     { exchange: "kucoin", pair: "BTC/USDT", side: "buy", idempotency_key: "bad key!" },
+    { exchange: "kucoin", pair: "BTC/USDT", side: "buy", agentId: "bad agent id!" },
+    { exchange: "kucoin", pair: "BTC/USDT", side: "buy", agentId: "a".repeat(65) },
     { exchange: "kucoin", pair: "BTC/USDT", side: "hold" },
     { exchange: "nope", pair: "BTC/USDT", side: "buy" },
   ]) {

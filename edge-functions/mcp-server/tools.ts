@@ -338,6 +338,7 @@ export const TOOLS = [
       tpLegs: { type: "array", description: "Optional 1-3 split take-profit legs ({ price, share }, where share is 1..100 percent of entry size) armed as venue-native TP orders after the entry.", items: { type: "object", properties: { price: { type: "number", description: "Take-profit trigger price (> 0)" }, share: { type: "number", description: "Share of the entry to close at this leg, 1..100 percent" } }, required: ["price", "share"], additionalProperties: false } },
       risk_usd: { type: "number", description: "Max USD loss at the stop — sizes the order as risk_usd / stop distance (needs stop, else ATR stop from venue klines; capped by max_position_usd + lot step)." },
       clientOid: { type: "string", description: "Optional caller-supplied identity tag for the order (max 36 chars, [A-Za-z0-9_-]). A later session uses it to attribute the order to its owner instead of classifying it as foreign/unknown-origin. Omit it and the server generates a random UUID." },
+      agentId: { type: "string", description: "Optional agent id this session is bound to (max 64 chars). Forwarded to cex-proxy, which verifies it belongs to you and applies that agent's per-agent caps/kill switch; a foreign or forged id is refused (403). Omit it to trade under the account's own caps." },
       idempotency_key: { type: "string", description: "Optional per-INTENT key. Two submits with the same key are the same intent: the second is deduped and never dispatched again. Use it when a submission may be retried (a timeout, a reconnect) so a retry cannot double-fill." },
       type: { type: "string", enum: ["market", "limit"], description: "Order type. Defaults to 'limit' when a price is given, else 'market'. Use 'market' for a live entry: the exit legs are venue-native conditionals that attach to a POSITION, so a RESTING LIMIT has no position to protect and rests on the book unprotected until it fills." },
     }, required: ["exchange", "pair", "side"], additionalProperties: false },
@@ -699,6 +700,25 @@ export function validateClientOid(raw: unknown): { ok: true; clientOid: string |
     return { ok: false, error: "clientOid must be 1..36 chars of [A-Za-z0-9_-]" };
   }
   return { ok: true, clientOid: v };
+}
+
+/** Longest agent id the proxy accepts (agents.id is a uuid; 64 leaves room). */
+export const MAX_AGENT_ID_CHARS = 64;
+const AGENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Optional agent id the session is bound to. The harness only forwards it —
+ * cex-proxy verifies the row belongs to the caller and applies that agent's
+ * per-agent caps; a foreign or forged id is a 403 there. Validated for shape
+ * here so a malformed id fails before an order is shaped (never on the wire).
+ */
+export function validateAgentId(raw: unknown): { ok: true; agentId: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === "") return { ok: true, agentId: null };
+  const v = String(raw).trim();
+  if (!AGENT_ID_RE.test(v)) {
+    return { ok: false, error: `agentId must be 1..${MAX_AGENT_ID_CHARS} chars of [A-Za-z0-9_-]` };
+  }
+  return { ok: true, agentId: v };
 }
 
 /** Longest idempotency key the log lookup indexes (matches execute-guard). */

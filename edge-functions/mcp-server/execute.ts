@@ -17,6 +17,7 @@ import {
   normalizeIdempotencyKey,
   upstreamErrorText,
   validateActor,
+  validateAgentId,
   validateClientOid,
   validateLeverage,
   validateMarginMode,
@@ -44,6 +45,7 @@ export type ValidatedExecuteFields = {
   clientOid: string | null;
   orderType: string | null;
   idempotencyKey: string | null;
+  agentId: string | null;
 };
 
 /**
@@ -81,13 +83,17 @@ export function validateExecuteTradeFields(
     if (!norm) return { ok: false, error: "idempotency_key must be 1..160 chars of [A-Za-z0-9_:.=-]" };
     idempotencyKey = norm;
   }
+  // C5-06: the session's agent id rides the order so cex-proxy can apply the
+  // agent's own caps. Shape-checked here; ownership is the proxy's call.
+  const agent = validateAgentId(args.agentId);
+  if (!agent.ok) return { ok: false, error: agent.error };
   return {
     ok: true,
     fields: {
       side: side.side, pair: pair.value, exchange,
       actor: actor.actor, leverage: leverage.leverage,
       marginMode: marginMode.marginMode, clientOid: clientOid.clientOid,
-      orderType: orderType.type, idempotencyKey,
+      orderType: orderType.type, idempotencyKey, agentId: agent.agentId,
     },
   };
 }
@@ -144,7 +150,7 @@ export async function handleExecuteTrade(
   if (!fv.ok) return toolError(id, `validation: execute_trade ${fv.error}`);
   const { side: validSide, pair: validPair, exchange: validExchange } = fv.fields;
   const { actor, leverage, marginMode, clientOid } = fv.fields;
-  const { orderType: explicitType, idempotencyKey } = fv.fields;
+  const { orderType: explicitType, idempotencyKey, agentId } = fv.fields;
   // Per-INTENT dedupe: a retry under the same key replays the recorded
   // fill instead of dispatching again. Unknown prior outcomes fail
   // closed so a retry can never double-fill after an ambiguous attempt.
@@ -381,6 +387,10 @@ export async function handleExecuteTrade(
   try {
     out = await callEdge(supaUrl, authHeader, "cex-proxy", {
       ...shaped.body, connectionId: target.connectionId,
+      // The agent binding rides the order so the proxy can apply that agent's
+      // caps; it verifies ownership itself (403 on a foreign id) — the ONE
+      // implementation of that rule (C5-06).
+      ...(agentId ? { agentId } : {}),
     }, 45000);
   } catch (e) {
     logServer(corr, "execute_trade order rejected:", e instanceof Error ? e.message : e);

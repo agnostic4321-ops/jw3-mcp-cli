@@ -180,3 +180,25 @@ Deno.test("execute_trade: a {deduped:true} venue stub is never logged as execute
   assert.equal(admin.inserts.filter((i) => i.table === "agent_action_log").length, 0, "a stub is not a fill: no executed row");
   assert.equal(admin.inserts.filter((i) => i.table === "agent_analyses").length, 0, "a stub writes no diary trail");
 });
+
+Deno.test("execute_trade: agentId is forwarded to cex-proxy verbatim (ownership stays its call)", async () => {
+  const admin = fakeAdmin();
+  const edge = fakeEdge();
+  const res = await handleExecuteTrade(ctxFor(admin, edge), "id-4", {
+    ...TICKET,
+    type: "market",
+    agentId: "a1",
+  }) as Response;
+  const out = await toolPayload(res);
+  assert.equal(out.__isError, false, `dispatch expected: ${JSON.stringify(out)}`);
+  const sent = edge.dispatched();
+  assert.equal(sent.length, 1);
+  // cex-proxy verifies the id belongs to the caller and applies THAT agent's
+  // caps; the harness only forwards (one implementation of the rule).
+  assert.equal(sent[0]!.body.agentId, "a1");
+
+  // A ticket without an agent carries no agentId field at all.
+  const edge2 = fakeEdge();
+  await handleExecuteTrade(ctxFor(fakeAdmin(), edge2), "id-5", { ...TICKET, type: "market" }) as Response;
+  assert.equal("agentId" in edge2.dispatched()[0]!.body, false);
+});
