@@ -915,6 +915,20 @@ Deno.test("mcp close_position: index.ts routes size through the strict parse", a
   );
 });
 
+Deno.test("mcp close_position: omitting size is the whole-leg close at the eight venues (ship-after-W0A-3)", () => {
+  // W0A2-CLOSE6 makes an omitted size resolve from each venue's own live row.
+  // The wording is only true once W0A-3 ships, which is why it lands in its
+  // own commit — but the tool must then say so instead of leaving "omit to
+  // close the entire position" to guesswork about MEXC.
+  const props = byName("close_position").inputSchema.properties as Record<string, { description?: string }>;
+  const d = String(props.size?.description ?? "");
+  assert.match(d, /omit/i, `the omitted form must be documented: ${d}`);
+  for (const venue of ["okx", "binance", "bybit", "bitget", "gateio", "kucoin", "bingx", "kraken"]) {
+    assert.ok(d.includes(venue), `the omitted-size contract must name ${venue}: ${d}`);
+  }
+  assert.match(d, /MEXC refuses/i, `the omitted-size contract must state the MEXC exception: ${d}`);
+});
+
 Deno.test("mcp annotations: every tool has annotations and a non-empty description", () => {
   for (const t of tools) {
     assert.ok(typeof t.title === "string" && t.title.trim().length > 0, `${t.name} needs a title`);

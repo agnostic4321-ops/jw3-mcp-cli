@@ -59,7 +59,9 @@ jw3 execute --exchange kucoin --pair BTC/USDT --side buy (--amount … | --risk-
 jw3 close --exchange kucoin --pair BTC/USDT --side long|short [--size QTY] --yes [--json]
                             QTY = the size the positions tool reported for this venue
                             (contracts on OKX swaps, the contract's own size on Kraken,
-                            base units elsewhere); omit to close the whole position
+                            base units elsewhere); omit it to close the whole leg on the
+                            named side — okx, binance, bybit, bitget, gateio, kucoin, bingx
+                            and kraken close it, MEXC refuses (no close path)
 jw3 exits --exchange kucoin --pair BTC/USDT [--sl …] [--tp …] [--market spot|futures] [--quantity …] --yes [--json]
 jw3 cancel --exchange kucoin --order-id … [--pair …] [--market spot|futures] --yes [--json]
 jw3 cancel-all --exchange kucoin --pair BTC/USDT [--market spot|futures] --yes [--json]

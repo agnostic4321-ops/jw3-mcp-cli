@@ -79,6 +79,20 @@ describe("close --size: the dispatcher refuses before any call", () => {
   }
 });
 
+describe("close --size: HELP states the omitted-size contract (ship-after-W0A-3)", () => {
+  it("names the eight venues and the MEXC exception", async () => {
+    const { COMMANDS } = await import("./help.js");
+    const entry = COMMANDS.find((c) => c.paths.includes("close"));
+    assert.ok(entry, "the registry must carry a close entry");
+    const usage = entry.usage.join("\n");
+    assert.match(usage, /omit it to close the whole leg/i, `help must document the omitted form: ${usage}`);
+    for (const venue of ["okx", "binance", "bybit", "bitget", "gateio", "kucoin", "bingx", "kraken"]) {
+      assert.ok(usage.includes(venue), `help must name ${venue}: ${usage}`);
+    }
+    assert.match(usage, /MEXC refuses/i, `help must state the MEXC exception: ${usage}`);
+  });
+});
+
 describe("close --size: the flag is documented in the unit it really takes", () => {
   it("HELP names the positions tool's unit instead of claiming base units", async () => {
     const { COMMANDS } = await import("./help.js");
