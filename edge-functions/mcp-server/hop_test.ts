@@ -22,13 +22,14 @@
 import { strict as assert } from "node:assert";
 import { sha256Hex } from "../_shared/hmac-sha256.ts";
 import {
+  GATED_FUNCTIONS,
   HOP_HEADER,
   type HopIdentity,
   outboundHopHeader,
   signInternalHop,
   verifyInternalHop,
 } from "../_shared/internal-hop.ts";
-import { callEdge, hopFor } from "./tools.ts";
+import { callEdge, hopFor, hopHeadersFor } from "./tools.ts";
 
 const USER = "00000000-0000-0000-0000-000000000001";
 const OTHER = "11111111-1111-4111-8111-111111111111";
@@ -127,6 +128,56 @@ Deno.test("hop: no hop rides a callee that does not gate", async () => {
   for (const slug of ["diary-day", "daily-brief", "jev-analyze", "mcp-server"]) {
     const sent = await capture(() => callEdge("https://x.supabase.co", "Bearer t", slug, {}, 1000, hopFor(req, USER, true)));
     assert.equal(sent[0]!.headers[HOP_HEADER], undefined, `${slug} is not gated: no hop may ride it`);
+  }
+});
+
+// ── (2b) no emitter mints for THIS function (VKS3-F7) ───────────────────────
+
+/**
+ * VKS3-F7: `outboundHopHeader` verifies an inbound hop against the INBOUND
+ * request's own slug (chain rule (a)), so a hop minted for `target:"mcp-server"`
+ * would be propagated with its `ip` — and `ip:null` included. Only a key holder
+ * can craft one (minting needs the service key and this function is not in
+ * `GATED_FUNCTIONS`), but rule (a) must not be reachable from anything mcp-server
+ * itself emits. Pin both halves: the emitter REFUSES this slug, and no module
+ * hands it a literal target.
+ */
+Deno.test("hop: nothing in mcp-server mints a hop for target 'mcp-server'", () => {
+  const req = inbound();
+
+  // A positive control first: with the same key and subject, a GATED callee DOES
+  // mint — so the empty result below is a refusal, not a broken fixture.
+  assert.notDeepEqual(hopHeadersFor(hopFor(req, USER, true), "cex-proxy"), {}, "the fixture must be able to mint at all");
+
+  for (const viaPat of [true, false]) {
+    assert.deepEqual(
+      hopHeadersFor(hopFor(req, USER, viaPat), "mcp-server"),
+      {},
+      "the emitter must never mint a hop whose target is this function (chain rule (a) stays unreachable)",
+    );
+  }
+  assert.equal(
+    GATED_FUNCTIONS.includes("mcp-server"),
+    false,
+    "mcp-server must not be a gated slug: nothing would verify a self-targeted hop",
+  );
+
+  // The target is the CALLEE SLUG AT THE CALL SITE, never a constant: the one
+  // minting helper takes it as a parameter equal to `callEdge`'s `slug`.
+  const tools = Deno.readTextFileSync(new URL("./tools.ts", import.meta.url));
+  assert.match(
+    tools,
+    /return outboundHopHeader\(hop\.req, \{\s*\n\s*target,/,
+    "hopHeadersFor must pass its own `target` argument to the emitter, never a literal slug",
+  );
+  for (const file of sourceFiles()) {
+    const src = Deno.readTextFileSync(new URL(`./${file}`, import.meta.url));
+    assert.doesNotMatch(
+      src,
+      /(?:target:\s*|hopHeadersFor\([^)]*|hopFor\([^)]*)"mcp-server"/,
+      `${file}: a hop is minted with the literal target "mcp-server" — this function never gates, so nothing may`,
+    );
+    assert.doesNotMatch(src, /signInternalHop\(/, `${file}: no mcp-server module may sign a hop itself`);
   }
 });
 
