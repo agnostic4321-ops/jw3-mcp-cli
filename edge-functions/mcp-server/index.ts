@@ -1131,20 +1131,18 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           return toolOk(body.id, out);
         }
         if (name === "set_exits") {
-          // ENTRY intent ON PURPOSE — not a D4 exit until the cex-proxy
-          // exit-leg mode fix ships. VKS-D4-1/2/3: `updateNonKucoinPositionExits`
-          // never passes the resolved position mode into `placeVenueOrderExits`
-          // (`bitgetCtx` / `bingxMode` / the OKX `posSide`), so on a Bitget
-          // HEDGE account the "exit" leg is `{side:"sell", reduceOnly:"YES"}`
-          // with no `tradeSide` — either a rejection or an OPEN short — with
-          // BingX hedge and OKX long/short the same unproven class. A leg that
-          // cannot be proven to be a close must not land under a relaxed gate,
-          // so this keeps scope AND `requireYoloEligible`. Flip it back to
-          // "exit" only once that builder reads the mode and the venue
-          // matrices prove a close on hedge/dual-side accounts.
-          // `close_position` and `cancel_order` stay relaxed: their bodies are
-          // reduce-only and clamped at the live leg, or cancel endpoints only.
-          const gate = await writeGate("set_exits", "entry");
+          // EXIT intent (D4). A stop / target is an exit leg, and the callee now
+          // proves the leg is a CLOSE before it sends anything:
+          // W0A2-CLOSE8 EXIT-MODE threads the LIVE position mode into
+          // `placeVenueOrderExits` (`orders-exits.ts`), so Bitget gets
+          // `side`+`tradeSide:"close"`, BingX `positionSide`, OKX `posSide` on a
+          // long/short account, and an unreadable mode refuses with nothing
+          // cancelled. The 132-cell matrix against cex-proxy `3fd3d9d6d` (venue ×
+          // mode × SL/TP/both × long/short) found no cell that can open,
+          // increase or flip: mexc and coinbase refuse a linear exit outright.
+          // D4b held this on the ENTRY intent only until that builder read the
+          // mode; the hold is no longer needed.
+          const gate = await writeGate("set_exits", "exit");
           if (!gate.ok) return gate.response;
           const sl = typeof args.slPrice === "number" ? args.slPrice : NaN;
           const tp = typeof args.tpPrice === "number" ? args.tpPrice : NaN;

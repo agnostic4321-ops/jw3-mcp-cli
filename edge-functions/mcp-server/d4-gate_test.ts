@@ -1,23 +1,26 @@
 /**
  * D4 at the HANDLER SEAM — the kill switch blocks only NEW positions.
  *
- * Owner decision D4 (2026-11-16): closes, reduce-only orders and cancels
- * ALWAYS pass a tripped/switched-on kill switch. `close_position` and
+ * Owner decision D4 (2026-11-16): closes, reduce-only orders, exit legs and
+ * cancels ALWAYS pass a tripped/switched-on kill switch. `close_position` and
  * `cancel_order` are the two tools that carry that promise end to end — VKS
  * proved their bodies are reduce-only and clamped at the live leg (8 venues
  * close, mexc and coinbase refuse) and that the cancel path has no place,
  * amend or replace branch at all.
  *
- * `set_exits` is NOT one of them yet. VKS-D4-1/2/3: cex-proxy's
- * `updateNonKucoinPositionExits` never passes the resolved position mode into
- * `placeVenueOrderExits`, so on a Bitget HEDGE account the "exit" leg is
- * `{side:"sell", reduceOnly:"YES"}` with no `tradeSide` — either a rejection
- * or an OPEN short, not a documented close — with BingX hedge (`positionSide:
- * "BOTH"`) and OKX long/short (`reduceOnly` with no `posSide`) the same
- * unproven class. Until that builder reads the mode, `set_exits` keeps the
- * FULL `writeGate` (scope PLUS `requireYoloEligible`) and is blocked exactly
- * like an entry. Restoring the exit intent here without that fix is the
- * exposure, so the matrix below pins it.
+ * `set_exits` joined them in MCP-SHIP3. It was held on the entry intent because
+ * cex-proxy's `updateNonKucoinPositionExits` never passed the resolved position
+ * mode into `placeVenueOrderExits` (VKS-D4-1/2/3: on a Bitget HEDGE account the
+ * "exit" leg was `{side:"sell", reduceOnly:"YES"}` with no `tradeSide` — a
+ * rejection or an OPEN short; BingX hedge and OKX long/short were the same
+ * unproven class). W0A2-CLOSE8 EXIT-MODE threads the LIVE mode into the builder,
+ * so each venue now emits its documented CLOSE form (Bitget `tradeSide:"close"`,
+ * BingX `positionSide`, OKX `posSide`) and an unreadable mode is a zero-write
+ * refusal before any cancel. A fresh 132-cell matrix against cex-proxy
+ * `3fd3d9d6d` (venue × position mode × SL/TP/both × long/short) found no cell
+ * that can open, increase or flip: 96 transmitted legs all bound by a
+ * reduce-only/close field, 24 unreadable-mode refusals, and mexc + coinbase
+ * refusing a linear exit outright.
  *
  * This file drives the REAL `index.ts` handler (module imported once, its
  * `Deno.serve` call captured instead of bound) with ONLY `fetch` stubbed —
@@ -27,10 +30,10 @@
  *
  * Axes: kill switch {on, off} × autonomy {full, propose_only} ×
  * scope {trade:execute, without} × tool {close_position, cancel_order,
- * set_exits (gated entry-class), execute_trade (entry), reserve_sweep} =
- * 40 cells — 20 scope refusals, 8 exit/cancel dispatches, 9 blocked
- * entries (the 3 blocked postures × 3 entry-class tools) and 3 eligible
- * dispatches.
+ * set_exits (EXIT-class), execute_trade (entry), reserve_sweep} =
+ * 40 cells — 20 scope refusals, 12 exit/cancel dispatches (3 tools × 4
+ * postures), 6 blocked entries (the 3 blocked postures × 2 entry-class tools)
+ * and 2 eligible dispatches.
  *
  * `execute_trade` has NO reduce-only field (the schema is closed:
  * `additionalProperties: false` refuses `reduceOnly` outright), so there is
@@ -215,8 +218,10 @@ async function callTool(
 
 type ToolRow = {
   tool: string;
-  /** `set_exits` is entry-class ON PURPOSE until the cex-proxy exit-leg mode
-   * fix ships (VKS-D4-1/2/3) — see the header. */
+  /** `set_exits` is EXIT-class again (MCP-SHIP3): cex-proxy's exit-leg builder
+   * now reads the account's position mode (W0A2-CLOSE8 EXIT-MODE), so the leg
+   * is provably a close on every venue/mode, or the callee refuses before any
+   * write. See the header for the fresh matrix. */
   kind: "exit" | "cancel" | "entry";
   /** The cex-proxy action a dispatch must produce (entry: placeOrder, sweep: balancesAll). */
   action: string;
@@ -226,7 +231,7 @@ type ToolRow = {
 const TOOL_ROWS: ToolRow[] = [
   { tool: "close_position", kind: "exit", action: "closePosition", args: { exchange: "kucoin", pair: "BTC/USDT", side: "long", size: "1" } },
   { tool: "cancel_order", kind: "cancel", action: "cancelOrder", args: { exchange: "kucoin", orderId: "o-1" } },
-  { tool: "set_exits", kind: "entry", action: "updatePositionExits", args: { exchange: "kucoin", pair: "BTC/USDT", slPrice: 90, tpPrice: 110 } },
+  { tool: "set_exits", kind: "exit", action: "updatePositionExits", args: { exchange: "kucoin", pair: "BTC/USDT", slPrice: 90, tpPrice: 110 } },
   { tool: "execute_trade", kind: "entry", action: "placeOrder", args: { exchange: "kucoin", pair: "SOL/USDT", side: "buy", amount: "1", market: "futures" } },
   { tool: "reserve_sweep", kind: "entry", action: "balancesAll", args: { exchange: "kucoin", dryRun: false } },
 ];
@@ -285,24 +290,25 @@ Deno.test("D4 matrix: 40 cells across kill switch × autonomy × scope × tool",
   }
   assert.equal(cells, 40, `the matrix must cover every cell (got ${cells})`);
   assert.equal(rows.length, 40);
-  // The shape, counted rather than described: two relaxed tools × 4 postures,
-  // three entry-class tools × the 3 blocking postures, and their 1 eligible
-  // posture. close_position and cancel_order are the ONLY relaxed cells now
-  // (set_exits moved to the entry class with the VKS-D4-1/2/3 hold).
+  // The shape, counted rather than described: THREE relaxed tools × 4 postures
+  // (close_position, cancel_order, set_exits), two entry-class tools × the 3
+  // blocking postures, and their 1 eligible posture. set_exits is back in the
+  // exit class because the callee's builder now reads the position mode.
   assert.deepEqual(
     tally,
-    { scope: 20, exit: 8, entryBlocked: 9, entryEligible: 3 },
+    { scope: 20, exit: 12, entryBlocked: 6, entryEligible: 2 },
     `matrix shape (scope/exit/entry-blocked/entry-eligible): ${JSON.stringify(tally)}`,
   );
 });
 
-Deno.test("D4: a switched-on kill switch dispatches close and cancel; set_exits stays gated", async () => {
+Deno.test("D4: a switched-on kill switch dispatches close, cancel AND set_exits", async () => {
   // The three cells F2 named as broken, spelled out so a regression reads
   // as itself rather than as a matrix index. close/cancel carry the D4 pass
   // (their bodies are reduce-only, clamped at the live leg, or cancel
-  // endpoints only). set_exits does NOT, until VKS-D4-1/2/3 is fixed: the
-  // exit-leg builder ignores the position mode, so a hedge leg can be an
-  // OPEN short — it keeps the entry gate and must reach no venue here.
+  // endpoints only). set_exits carries it too since MCP-SHIP3: the callee's
+  // exit-leg builder now reads the live position mode (W0A2-CLOSE8), so the
+  // leg is the venue's documented CLOSE form on hedge/dual-side accounts and
+  // an unreadable mode is a zero-write refusal there.
   const posture: Posture = { killSwitch: true, autonomy: "full", scopes: ["mcp:read", "trade:execute"] };
   const close = await callTool(posture, "close_position", { exchange: "kucoin", pair: "BTC/USDT", side: "long" });
   assert.equal(close.isError, false, `close_position blocked: ${close.text}`);
@@ -311,12 +317,11 @@ Deno.test("D4: a switched-on kill switch dispatches close and cancel; set_exits 
   assert.equal(cancel.isError, false, `cancel_order blocked: ${cancel.text}`);
   assert.deepEqual(cancel.cex.map((c) => c.action), ["cancelOrder"]);
   const exits = await callTool(posture, "set_exits", { exchange: "kucoin", pair: "BTC/USDT", tpPrice: 110 });
-  assert.equal(exits.isError, true, `set_exits must stay gated while VKS-D4-1/2/3 is open: ${exits.text}`);
-  assert.match(exits.text, /^blocked: /, `expected the entry-gate refusal, got: ${exits.text}`);
-  assert.equal(exits.cex.length, 0, "a blocked set_exits must make ZERO cex-proxy calls");
+  assert.equal(exits.isError, false, `the switch must not block a stop re-arm (D4): ${exits.text}`);
+  assert.deepEqual(exits.cex.map((c) => c.action), ["updatePositionExits"]);
 });
 
-Deno.test("D4: propose_only dispatches close and cancel; set_exits stays gated", async () => {
+Deno.test("D4: propose_only dispatches close, cancel and set_exits", async () => {
   const posture: Posture = { killSwitch: false, autonomy: "propose_only", scopes: ["mcp:read", "trade:execute"] };
   for (const [tool, args] of [
     ["close_position", { exchange: "kucoin", pair: "BTC/USDT", side: "short" }],
@@ -327,29 +332,29 @@ Deno.test("D4: propose_only dispatches close and cancel; set_exits stays gated",
     assert.ok(cell.cex.length > 0, `${tool} must dispatch`);
   }
   const exits = await callTool(posture, "set_exits", { exchange: "kucoin", pair: "BTC/USDT", slPrice: 90 });
-  assert.equal(exits.isError, true, `set_exits must be refused under propose_only until VKS-D4-1/2/3 is fixed: ${exits.text}`);
-  assert.match(exits.text, /^blocked: /);
-  assert.equal(exits.cex.length, 0);
+  assert.equal(exits.isError, false, `propose_only must not block a stop re-arm (D4): ${exits.text}`);
+  assert.deepEqual(exits.cex.map((c) => c.action), ["updatePositionExits"]);
 });
 
-Deno.test("D4: set_exits keeps the entry intent, named against VKS-D4-1/2/3 (source pin)", async () => {
+Deno.test("D4: set_exits passes the EXIT intent, with the callee-side proof named (source pin)", async () => {
   // A full-autonomy posture with the switch OFF is the control: the gate
-  // must not have turned into a blanket refusal, only into the entry gate.
+  // must not have turned into a blanket refusal or a blanket pass.
   const posture: Posture = { killSwitch: false, autonomy: "full", scopes: ["mcp:read", "trade:execute"] };
   const exits = await callTool(posture, "set_exits", { exchange: "kucoin", pair: "BTC/USDT", tpPrice: 110 });
   assert.equal(exits.isError, false, `an eligible set_exits must still dispatch: ${exits.text}`);
   assert.deepEqual(exits.cex.map((c) => c.action), ["updatePositionExits"]);
 
-  // ...and the intent is a code literal, not an argument: pin it, with the
-  // reason, so a future "D4 says exits always pass" edit has to face the
-  // findings it would re-open.
+  // The intent is a code literal, not an argument. Pin it WITH the reason it is
+  // safe to relax now — the callee threads the live position mode into the
+  // exit-leg builder, so a hedge/dual-side account gets the venue's documented
+  // CLOSE form and an unreadable mode refuses before any write.
   const src = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
   assert.ok(
-    src.includes('writeGate("set_exits", "entry")'),
-    "set_exits must pass the ENTRY intent (full writeGate) until the cex-proxy exit-leg mode fix ships",
+    src.includes('writeGate("set_exits", "exit")'),
+    "set_exits must pass the EXIT intent: a stop re-arm is an exit (D4) and the callee now proves the leg is a close",
   );
-  assert.ok(!src.includes('writeGate("set_exits", "exit")'), "the relaxed exit intent on set_exits is the VKS-D4-1/2/3 exposure");
-  assert.match(src, /VKS-D4-1\/2\/3/, "index.ts must name VKS-D4-1/2/3 as the reason set_exits is still gated");
+  assert.ok(!src.includes('writeGate("set_exits", "entry")'), "the ENTRY intent on set_exits re-breaks D4");
+  assert.match(src, /W0A2-CLOSE8|EXIT-MODE/, "index.ts must name the callee-side fix (W0A2-CLOSE8 EXIT-MODE) as the reason it is safe");
 });
 
 Deno.test("D4: execute_trade has NO reduce-only entry point (closed schema)", async () => {

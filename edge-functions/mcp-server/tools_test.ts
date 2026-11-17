@@ -978,24 +978,31 @@ Deno.test("mcp descriptions: D4 — closes and cancels are never kill-switch gat
   assert.match(sweep, /mirrors? transferReserve/i, "reserve_sweep must say it mirrors transferReserve");
 });
 
-Deno.test("mcp descriptions: set_exits stays behind the per-call gate until the exit-leg mode fix", () => {
-  // VKS-D4-1/2/3: set_exits reaches an exit-leg builder that ignores the
-  // account's position mode, so on a hedge / long-short account the leg is
-  // not provably a close (on the Bitget shape it can be an OPEN short). The
-  // tool therefore keeps the FULL gate, and the text must say so — a model
-  // that reads "never blocked" here would try to arm an exit that is refused.
+Deno.test("mcp descriptions: set_exits carries the D4 exit promise (and keeps the venue caveats)", () => {
+  // MCP-SHIP3 flipped `set_exits` back to the EXIT intent: cex-proxy's exit-leg
+  // builder now reads the live position mode (W0A2-CLOSE8 EXIT-MODE), so the leg
+  // is the venue's documented CLOSE form and an unreadable mode is a zero-write
+  // refusal there. The text must therefore promise the D4 pass — and must NOT
+  // keep the old "not a D4-relaxed exit yet" hedge, which would make a model skip
+  // a stop re-arm under a tripped switch.
   const d = byName("set_exits").description;
-  assert.match(d, /per-call kill-switch/i, `set_exits must say it still runs the per-call kill-switch/autonomy check: ${d}`);
-  assert.match(d, /kill switch off/i, `set_exits must name the switch state it needs: ${d}`);
-  assert.match(d, /autonomy != propose_only/i, `set_exits must name the autonomy it needs: ${d}`);
+  assert.match(d, /never blocked by the kill switch/i, `set_exits must carry the D4 promise: ${d}`);
   assert.match(d, /trade:execute/, `set_exits must still name the trade:execute scope: ${d}`);
   assert.ok(
-    !/never blocked by the kill switch/i.test(d),
-    `set_exits must NOT promise the D4 exit pass while VKS-D4-1/2/3 is open: ${d}`,
+    !/per-call kill-switch/i.test(d),
+    `set_exits must not promise a per-call kill-switch check (D4 forbids it now): ${d}`,
   );
-  // VKS-D4-5: a LINEAR exit at mexc or coinbase is refused — only spot legs
-  // exist there, so the description must not advertise futures/single-list
-  // coverage across all ten venues.
+  assert.ok(
+    !/AND user YOLO eligibility/i.test(d),
+    `set_exits must not claim YOLO eligibility gates it (that is the D4 bug): ${d}`,
+  );
+  assert.ok(
+    !/NOT a D4-relaxed exit/i.test(d) && !/stays gated/i.test(d),
+    `set_exits must not keep the pre-MCP-SHIP3 hedge: ${d}`,
+  );
+  // VKS-D4-5 stands: a LINEAR exit at mexc or coinbase is refused — only spot
+  // legs exist there, so the description must not advertise linear coverage
+  // across all ten venues.
   assert.match(d, /mexc and coinbase/i, `set_exits must name the two spot-only venues: ${d}`);
   assert.match(d, /linear/i, `set_exits must say the linear refusal is what the two venues do: ${d}`);
   assert.ok(
