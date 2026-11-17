@@ -25,7 +25,7 @@ export async function handleReserveSweep(
   args: Record<string, unknown>,
 ): Promise<Response> {
   const corr = newCorrelationId();
-  const { admin, userId, supaUrl, authHeader, callEdge } = ctx;
+  const { admin, userId, supaUrl, authHeader, callEdge, hop } = ctx;
   const keepRaw = args.keep === undefined ? 10 : Number(args.keep);
   const vErr = validateReserveSweepArgs({ keep: args.keep ?? 10, currency: args.currency ?? "USDT" });
   const currency = normalizeReserveCurrency(args.currency ?? "USDT");
@@ -48,7 +48,7 @@ export async function handleReserveSweep(
     all = (await callEdge(supaUrl, authHeader, "cex-proxy", {
       action: "balancesAll",
       connectionId: target.connectionId,
-    }, 45000)) as BalancesAll;
+    }, 45000, hop)) as BalancesAll;
   } catch (e) {
     logServer(corr, "reserve_sweep balances read failed:", e instanceof Error ? e.message : e);
     return toolError(id, upstreamErrorText(corr));
@@ -74,7 +74,7 @@ export async function handleReserveSweep(
       currency,
       amount: plan.sweepAmount,
       dryRun: false,
-    }, 45000));
+    }, 45000, hop));
   } catch (e) {
     logServer(corr, "reserve_sweep leg futures-to-main rejected:", e instanceof Error ? e.message : e);
     return toolError(id, upstreamErrorText(corr));
@@ -87,7 +87,7 @@ export async function handleReserveSweep(
       currency,
       amount: plan.sweepAmount,
       dryRun: false,
-    }, 45000));
+    }, 45000, hop));
   } catch (e) {
     logServer(corr, "reserve_sweep leg main-to-trade rejected (futures-to-main already moved):", e instanceof Error ? e.message : e);
     return toolError(

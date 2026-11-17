@@ -187,9 +187,31 @@ Deno.test("hop: a header that cannot be verified by the callee is still only an 
   assert.equal(verdict.ok === false ? verdict.reason : "", "subject");
 });
 
-// ── (4) the source pin ─────────────────────────────────────────────────────
+// ── (4) the source pins ─────────────────────────────────────────────────────
 
-/** Every `callEdge(` invocation's last argument, by file. */
+/**
+ * Every non-test `.ts` module in this function — DISCOVERED, never listed.
+ *
+ * The pin this replaces named three files by hand and asserted `>= 20`, so it
+ * reported "20/20" while `reserve.ts` shipped three un-hopped `callEdge` calls
+ * (VKS3-F1: the real count was 20/23). A hand-written list cannot see a module
+ * that did not exist when it was written, and an open-ended `>=` cannot notice
+ * one that was added. Discovery plus an exact count can.
+ */
+function sourceFiles(): string[] {
+  const files = [...Deno.readDirSync(new URL("./", import.meta.url))]
+    .filter((e) => e.isFile && e.name.endsWith(".ts") && !e.name.endsWith("_test.ts"))
+    .map((e) => e.name)
+    .sort();
+  // The discovery itself is load-bearing: if it saw nothing, the pin would pass
+  // vacuously, so assert it sees the modules that MUST be there.
+  for (const must of ["tools.ts", "index.ts", "execute.ts", "daily-prep.ts", "reserve.ts"]) {
+    assert.ok(files.includes(must), `source discovery missed ${must} — the pin would be vacuous`);
+  }
+  return files;
+}
+
+/** Every `callEdge(` invocation's text, from one module. */
 function callSites(file: string): string[] {
   const src = Deno.readTextFileSync(new URL(`./${file}`, import.meta.url));
   const out: string[] = [];
@@ -206,28 +228,38 @@ function callSites(file: string): string[] {
         else if (src[i] === ")") { depth -= 1; if (depth === 0) break; }
       }
       out.push(src.slice(at, i + 1));
-    } else if (line.includes("function callEdge")) {
-      // definition — skip
     }
     at = src.indexOf("callEdge(", at + 1);
   }
   return out;
 }
 
-Deno.test("hop: every production callEdge site passes the hop (no silent un-hopped tool)", () => {
-  let sites = 0;
-  for (const file of ["index.ts", "execute.ts", "daily-prep.ts"]) {
+Deno.test("hop: EVERY callEdge invocation in EVERY non-test module passes the hop", () => {
+  const perFile: Record<string, number> = {};
+  const calls: Array<{ file: string; call: string }> = [];
+  for (const file of sourceFiles()) {
     for (const call of callSites(file)) {
-      sites += 1;
-      assert.match(
-        call,
-        /,\s*hop\s*\)$/,
-        `${file}: a callEdge invocation does not pass the hop — every site must:\n${call}`,
-      );
-      assert.doesNotMatch(call, /,\s*null\s*\)$/, `${file}: a production site passes null instead of the request's hop`);
+      perFile[file] = (perFile[file] ?? 0) + 1;
+      calls.push({ file, call });
     }
   }
-  assert.ok(sites >= 20, `expected every one of the ~20 sites to be covered, found ${sites}`);
+  // 23 invocations on ec742fb + this fix: index.ts 11, daily-prep.ts 5,
+  // execute.ts 4, reserve.ts 3. A NEW call site (hopped or not) changes this
+  // count, so the developer must come here and say so deliberately.
+  assert.deepEqual(
+    perFile,
+    { "index.ts": 11, "daily-prep.ts": 5, "execute.ts": 4, "reserve.ts": 3 },
+    `callEdge sites moved: ${JSON.stringify(perFile)} — update this pin deliberately if a new tool is intended`,
+  );
+  assert.equal(calls.length, 23, `expected exactly 23 callEdge invocations, found ${calls.length}`);
+  for (const { file, call } of calls) {
+    assert.match(
+      call,
+      /,\s*hop\s*\)$/,
+      `${file}: a callEdge invocation does not pass the hop — every site must:\n${call}`,
+    );
+    assert.doesNotMatch(call, /,\s*null\s*\)$/, `${file}: a production site passes null instead of the request's hop`);
+  }
 });
 
 Deno.test("hop: the ReadDeps binder is wired so the shared prediction legs carry it too", () => {
