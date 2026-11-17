@@ -92,6 +92,7 @@ import {
   type ReadEdgeFn,
 } from "../agent-chat/read-tools.ts";
 import { buildWalletReads } from "./onchain-reads.ts";
+import { parseCloseSizeArg } from "./close-size.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
@@ -1041,14 +1042,17 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           }
           const target = await resolveOrderTarget(admin as unknown as ConnectionAdmin, userId, { exchange: args.exchange, connectionId: args.connectionId });
           if (!target.ok) return toolError(body.id, `not_found: order target failed: ${target.error}`);
-          const size = typeof args.size === "string" && args.size.trim() !== "" ? args.size.trim() : undefined;
-          if (size !== undefined && (!Number.isFinite(parseFloat(size)) || parseFloat(size) <= 0)) {
-            return toolError(body.id, "validation: close_position size must be > 0 in base units when provided");
+          let closeSize: number | null = null;
+          try {
+            const parsedSize = parseCloseSizeArg(args.size);
+            if (!parsedSize.omitted) closeSize = parsedSize.size;
+          } catch (e) {
+            return toolError(body.id, `validation: close_position: ${(e as Error).message}`);
           }
           const out = await callEdge(supaUrl, authHeader, "cex-proxy", {
             action: "closePosition", connectionId: target.connectionId,
             symbol: typeof args.pair === "string" ? args.pair : "",
-            category: "linear", side, ...(size !== undefined ? { size: parseFloat(size) } : {}),
+            category: "linear", side, ...(closeSize !== null ? { size: closeSize } : {}),
           }, 45000);
           const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
           await admin.from("agent_action_log").insert({

@@ -881,6 +881,40 @@ Deno.test("mcp annotations: additive writers are not destructive, set_exits is i
   );
 });
 
+Deno.test("mcp close_position: size is the unit the positions tool publishes, not 'base units'", () => {
+  // W0A2-VKS8 §5: the tool said "Base units to close" while the close path
+  // reads the row the positions tool published — CONTRACTS on an OKX swap,
+  // the contract's own size on a Kraken perpetual — unconverted. The round
+  // trip is exact; only the label was wrong, so the fix is words, never a
+  // server-side conversion (which would break every correct caller).
+  const props = byName("close_position").inputSchema.properties as Record<string, { description?: string }>;
+  const size = props.size;
+  assert.ok(size, "close_position must keep a size property — sizeless closes are documented");
+  const d = String(size.description ?? "");
+  assert.ok(!d.includes("Base units to close"), `close_position size must not say "Base units to close": ${d}`);
+  assert.match(d, /positions tool reported/i, `size must name the reporter of the unit: ${d}`);
+  assert.ok(d.includes("contracts on OKX swaps"), `size must say OKX swaps take contracts: ${d}`);
+  assert.ok(d.includes("contract's own size on Kraken"), `size must say Kraken takes the contract's own size: ${d}`);
+  assert.ok(d.includes("base units elsewhere"), `size must keep base units for the rest: ${d}`);
+  assert.match(d, /omit/i, `size must keep documenting the omitted form: ${d}`);
+});
+
+Deno.test("mcp close_position: index.ts routes size through the strict parse", async () => {
+  // The strict parse is only real if the handler uses it. The old reads —
+  // parseFloat's numeric prefix, and the refusal that claimed base units —
+  // must be gone from index.ts entirely.
+  const index = await handlerSource("./index.ts");
+  assert.ok(
+    index.includes("parseCloseSizeArg(args.size)"),
+    "close_position must validate size with parseCloseSizeArg (the strict parse)",
+  );
+  assert.ok(!index.includes("parseFloat(size)"), "close_position size must not go through parseFloat");
+  assert.ok(
+    !index.includes("in base units when provided"),
+    "close_position's refusal must not claim base units",
+  );
+});
+
 Deno.test("mcp annotations: every tool has annotations and a non-empty description", () => {
   for (const t of tools) {
     assert.ok(typeof t.title === "string" && t.title.trim().length > 0, `${t.name} needs a title`);

@@ -266,7 +266,7 @@ export const TOOLS = [
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },
       pair: { type: "string", description: "e.g. BTC/USDT" },
       side: { type: "string", enum: ["long", "short"], description: "Side of the OPEN position" },
-      size: { type: "string", description: "Base units to close; omit to close the entire position, or pass a smaller amount to reduce partially" },
+      size: { type: "string", description: "Size to close, in the unit the positions tool reported for this venue — contracts on OKX swaps, the contract's own size on Kraken, base units elsewhere. Omit to close the entire position, or pass a smaller amount to reduce partially" },
     }, required: ["exchange", "pair", "side"], additionalProperties: false },
   },
   {

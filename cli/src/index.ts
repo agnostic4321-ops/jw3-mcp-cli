@@ -70,6 +70,7 @@ import { cmdReserveSweep } from "./commands/reserve.js";
 import { cmdReconcile } from "./commands/reconcile.js";
 import { cmdHeat } from "./commands/heat.js";
 import { clampInt, flagAny, flagOf, needNum, needNumAny, numAny, numOf, posAny, posOf, refusePaperFlag } from "./args.js";
+import { parseCloseSizeFlag } from "./close-size.js";
 import { helpFor, renderHelp } from "./help.js";
 
 /**
@@ -1515,11 +1516,20 @@ export const ROUTES: CliRoute[] = [
       const g = globals(tail);
       if (refusePaperFlag(g.rest, "jw3 close")) return;
       const sizeRaw = flagOf(g.rest, "--size");
+      let size: number | undefined;
+      try {
+        const parsedSize = parseCloseSizeFlag(sizeRaw);
+        if (!parsedSize.omitted) size = parsedSize.size;
+      } catch (e) {
+        console.error((e as Error).message);
+        process.exitCode = 2;
+        return;
+      }
       await cmdClose({
         exchange: flagOf(g.rest, "--exchange") ?? "",
         pair: flagOf(g.rest, "--pair") ?? "",
         side: flagOf(g.rest, "--side") ?? "",
-        size: sizeRaw === undefined ? undefined : Number(sizeRaw),
+        size,
         yes: g.rest.includes("--yes"),
         json: g.json,
         url: g.url,

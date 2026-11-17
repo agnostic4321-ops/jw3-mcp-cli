@@ -106,12 +106,12 @@ export async function cmdClose(opts: {
   if (!pat) return;
   const side = opts.side.toLowerCase();
   if (!opts.exchange || !opts.pair || (side !== "long" && side !== "short")) {
-    console.error("Usage: jw3 close --exchange kucoin --pair BTC/USDT --side long|short [--size …] --yes [--json]");
+    console.error("Usage: jw3 close --exchange kucoin --pair BTC/USDT --side long|short [--size QTY] --yes [--json]");
     process.exitCode = 2;
     return;
   }
   if (opts.size !== undefined && (!Number.isFinite(opts.size) || opts.size <= 0)) {
-    console.error("Bad ticket: size must be > 0 in base units (omit for full size) — nothing was called.");
+    console.error("Bad ticket: size must be a positive finite number — pass the size the positions tool reported for this venue (contracts on OKX swaps, the contract's own size on Kraken, base units elsewhere), or omit it to close the whole position. Nothing was called.");
     process.exitCode = 2;
     return;
   }

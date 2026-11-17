@@ -56,7 +56,10 @@ jw3 fills --exchange kucoin [--pair BTC/USDT] [--market spot|futures|all] [--day
 jw3 pnl --exchange kucoin [--pair BTC/USDT] [--days 30] [--limit 100] [--json]
 jw3 onchain [--chains ethereum,solana] [--json]
 jw3 execute --exchange kucoin --pair BTC/USDT --side buy (--amount … | --risk-usd …) [--price …] [--market futures] [--leverage …] [--margin-mode cross|isolated] [--stop …] [--tp … | --tp-legs P1:S1,P2:S2] [--chase SECS [--chase-poll S] [--chase-max N] [--chase-take]] [--idempotency-key …] [--actor …] --yes [--json]
-jw3 close --exchange kucoin --pair BTC/USDT --side long|short [--size …] --yes [--json]
+jw3 close --exchange kucoin --pair BTC/USDT --side long|short [--size QTY] --yes [--json]
+                            QTY = the size the positions tool reported for this venue
+                            (contracts on OKX swaps, the contract's own size on Kraken,
+                            base units elsewhere); omit to close the whole position
 jw3 exits --exchange kucoin --pair BTC/USDT [--sl …] [--tp …] [--market spot|futures] [--quantity …] --yes [--json]
 jw3 cancel --exchange kucoin --order-id … [--pair …] [--market spot|futures] --yes [--json]
 jw3 cancel-all --exchange kucoin --pair BTC/USDT [--market spot|futures] --yes [--json]
