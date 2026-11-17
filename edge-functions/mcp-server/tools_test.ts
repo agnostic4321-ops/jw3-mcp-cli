@@ -929,3 +929,32 @@ Deno.test("mcp annotations: every tool has annotations and a non-empty descripti
     assert.ok(t.description.length <= 4000, `${t.name} description exceeds 4000 chars`);
   }
 });
+
+Deno.test("mcp descriptions: D4 — exits and cancels are never kill-switch gated, entries are", () => {
+  // The description is what the MODEL reads before it decides whether an
+  // unwind is possible. Before D4 it promised a "per-call kill-switch/
+  // autonomy check" for close/cancel/exits, which is exactly the state that
+  // blocked a watchdog unwind. Each exit-class tool must say the switch does
+  // not stop it, and must keep naming the scope it DOES need.
+  for (const name of ["close_position", "set_exits", "cancel_order"]) {
+    const d = byName(name).description;
+    assert.match(d, /never blocked by the kill switch/i, `${name} must say exits/cancels are never blocked by the kill switch`);
+    assert.match(d, /trade:execute/, `${name} must still name the trade:execute scope`);
+    assert.ok(
+      !/AND user YOLO eligibility/i.test(d),
+      `${name} must not claim YOLO eligibility gates it (that is the D4 bug)`,
+    );
+    assert.ok(
+      !/per-call kill-switch/i.test(d),
+      `${name} must not promise a per-call kill-switch check`,
+    );
+  }
+  // Entries keep the full gate, and the text must say why.
+  const entry = byName("execute_trade").description;
+  assert.match(entry, /kill switch off, autonomy != propose_only/i, "entries keep the YOLO eligibility requirement");
+  assert.match(entry, /entries are the one class the switch blocks/i, "entries must be named as the gated class");
+  // The sweep moves funds: it mirrors transferReserve, which cex-proxy gates.
+  const sweep = byName("reserve_sweep").description;
+  assert.match(sweep, /kill switch off, autonomy != propose_only/i, "reserve_sweep stays gated");
+  assert.match(sweep, /mirrors? transferReserve/i, "reserve_sweep must say it mirrors transferReserve");
+});

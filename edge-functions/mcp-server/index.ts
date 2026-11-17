@@ -1012,13 +1012,36 @@ Deno.serve(withHandler("mcp-server", async (req) => {
         // eligibility via the shared execute guard (same predicate as
         // trade:execute mints and chat YOLO). Capped again inside cex-proxy
         // per order.
-        const writeGate = async (tool: string): Promise<{ ok: true } | { ok: false; response: Response }> => {
+        //
+        // INTENT — owner decision D4 (2026-11-16): THE KILL SWITCH BLOCKS
+        // ONLY NEW POSITIONS. A close, a cancel and an exit leg must ALWAYS
+        // pass; that is the one state a switched-on account most needs (a
+        // watchdog unwind, a manual flatten, arming a stop), and it is what
+        // cex-proxy already enforces for its own PAT callers: `closePosition`
+        // (`jw3_ai cex-proxy index.ts:1302-1341`, "EXIT PATH — NEVER GATED"),
+        // `cancelOrder` (`:1220-1221`) and `updatePositionExits`
+        // (`:1360-1362`) take no kill-switch gate at all, while `placeOrder`
+        // classifies the order (`classifyCexExit`, `:1114-1145`) and only an
+        // entry walks the gate. `transferReserve` (`:1363-1385`) DOES take
+        // the kill switch and YOLO.
+        //
+        // So mirror it: an "exit"/"cancel" intent gets the PAT scope check
+        // and NOTHING else; an "entry" keeps the full YOLO eligibility check.
+        // cex-proxy stays the enforcement point for anything it cannot prove
+        // is an exit — this gate is not the place to second-guess it.
+        const writeGate = async (
+          tool: string,
+          intent: "entry" | "exit" | "cancel" = "entry",
+        ): Promise<{ ok: true } | { ok: false; response: Response }> => {
           // trade:execute is the default scope for the user's own harness
           // (JWT) — only PAT callers need it minted. YOLO eligibility is
-          // re-checked on every call below regardless of caller.
+          // re-checked on every ENTRY call below regardless of caller.
           if (viaPat && !scopes.includes("trade:execute")) {
             return { ok: false, response: toolError(body.id, `auth: ${tool} needs a PAT with the trade:execute scope`) };
           }
+          // EXIT / CANCEL: never gated on the kill switch, the breaker or
+          // autonomy. This is D4 — see the intent note above.
+          if (intent !== "entry") return { ok: true };
           const blocked = await requireYoloEligible(admin, userId);
           if (blocked) {
             return { ok: false, response: toolError(body.id, `blocked: ${tool} blocked: ${blocked}`) };
@@ -1026,7 +1049,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           return { ok: true };
         };
         if (name === "close_position") {
-          const gate = await writeGate("close_position");
+          const gate = await writeGate("close_position", "exit");
           if (!gate.ok) return gate.response;
           const side = typeof args.side === "string" ? args.side.toLowerCase() : "";
           if (side !== "long" && side !== "short") {
@@ -1083,7 +1106,10 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           return toolOk(body.id, out);
         }
         if (name === "set_exits") {
-          const gate = await writeGate("set_exits");
+          // EXIT intent: arming or replacing a stop/target is never blocked by
+          // the kill switch (D4). It is the call that makes a live position
+          // safe, and cex-proxy's `updatePositionExits` takes no gate either.
+          const gate = await writeGate("set_exits", "exit");
           if (!gate.ok) return gate.response;
           const sl = typeof args.slPrice === "number" ? args.slPrice : NaN;
           const tp = typeof args.tpPrice === "number" ? args.tpPrice : NaN;
@@ -1621,7 +1647,10 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           });
         }
         if (name === "cancel_order") {
-          const gate = await writeGate("cancel_order");
+          // CANCEL intent: never blocked by the kill switch (D4). cex-proxy's
+          // `cancelOrder` takes no gate — a resting order must be killable
+          // exactly when the account is being wound down.
+          const gate = await writeGate("cancel_order", "cancel");
           if (!gate.ok) return gate.response;
           const orderId = typeof args.orderId === "string" ? args.orderId : "";
           if (!orderId) return toolError(body.id, "validation: cancel_order needs orderId");
@@ -1654,7 +1683,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
               args,
             );
           }
-          const reserveGate = await writeGate("reserve_sweep");
+          const reserveGate = await writeGate("reserve_sweep", "entry");
           if (!reserveGate.ok) return reserveGate.response;
           return handleReserveSweep(
             { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge },
@@ -1663,7 +1692,15 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           );
         }
         if (name === "execute_trade") {
-          const gate = await writeGate("execute_trade");
+          // ENTRY intent, deliberately — this tool exposes NO reduce-only
+          // field. The property set is declared in tools.ts:357-378 and closed
+          // with `additionalProperties: false`, so a caller that sends
+          // `reduceOnly` is refused as an unknown field (tools.ts:599-603)
+          // before any dispatch; `d4-gate_test.ts` pins that. A reduce-only
+          // exit is `close_position`, which passes as an EXIT intent. cex-proxy
+          // still classifies every order that reaches it (classifyCexExit) and
+          // gates whatever it cannot prove is an exit.
+          const gate = await writeGate("execute_trade", "entry");
           if (!gate.ok) return gate.response;
           return handleExecuteTrade(
             { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge },

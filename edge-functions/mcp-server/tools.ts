@@ -260,7 +260,7 @@ export const TOOLS = [
     name: "close_position",
     title: "Close CEX position",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    description: "Close an open CEX futures position (or reduce it) with a reduce-only market order. Real money. Needs the trade:execute scope AND user YOLO eligibility; per-call kill-switch/autonomy check. NEVER touch positions the user marked manual unless explicitly asked.",
+    description: "Close an open CEX futures position (or reduce it) with a reduce-only market order. Real money. Needs the trade:execute scope. EXITS ARE NEVER BLOCKED BY THE KILL SWITCH (owner decision D4): a close, a reduce-only order and a cancel always pass, and the switch plus autonomy=propose_only stop only NEW positions. NEVER touch positions the user marked manual unless explicitly asked.",
     inputSchema: { type: "object", properties: {
       exchange: { type: "string", description: "CEX slug, e.g. kucoin" },
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },
@@ -273,7 +273,7 @@ export const TOOLS = [
     name: "set_exits",
     title: "Arm position exits",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-    description: "Arm or replace venue-native SL and/or TP on an open CEX position (spot or futures across binance, bybit, okx, kucoin, gateio, mexc, bitget, bingx, coinbase, kraken). Clears existing stops on the pair and arms the new legs sized against the live position. Needs trade:execute + YOLO eligibility.",
+    description: "Arm or replace venue-native SL and/or TP on an open CEX position (spot or futures across binance, bybit, okx, kucoin, gateio, mexc, bitget, bingx, coinbase, kraken). Clears existing stops on the pair and arms the new legs sized against the live position. Needs trade:execute. EXITS ARE NEVER BLOCKED BY THE KILL SWITCH (D4): arming or replacing a stop or target always lands, even with the switch on or autonomy=propose_only — those gate NEW positions only.",
     inputSchema: { type: "object", properties: {
       exchange: { type: "string", description: "CEX slug, e.g. binance, bybit, okx, kucoin, gateio, mexc, bitget, bingx, coinbase, kraken" },
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },
@@ -289,7 +289,7 @@ export const TOOLS = [
     name: "cancel_order",
     title: "Cancel CEX order",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-    description: "Cancel an open CEX order by order id. Needs trade:execute + YOLO eligibility; per-call kill-switch/autonomy check.",
+    description: "Cancel an open CEX order by order id. Needs trade:execute. CANCELS ARE NEVER BLOCKED BY THE KILL SWITCH (D4): a cancel always passes, even with the switch on or autonomy=propose_only — the switch stops NEW positions only.",
     inputSchema: { type: "object", properties: {
       exchange: { type: "string", description: "CEX slug, e.g. kucoin" },
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },
@@ -353,7 +353,7 @@ export const TOOLS = [
     name: "execute_trade",
     title: "Execute live CEX order",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    description: "Execute a live CEX order immediately (real money) via stored exchange keys. Needs the trade:execute scope AND user YOLO eligibility (kill switch off, autonomy != propose_only); caps enforced per order. Fee-aware: pass stop to refuse stops that cannot survive round-trip fees (min-move gate), or risk_usd to size from risk (needs stop, else an ATR stop from venue klines). Returns the fee estimate + min-move in the result. CEX spot/futures only — never on-chain.",
+    description: "Execute a live CEX order immediately (real money) via stored exchange keys. Needs the trade:execute scope AND user YOLO eligibility (kill switch off, autonomy != propose_only) — entries are the one class the switch blocks; closes, cancels and exit legs always pass (D4). Caps enforced per order. Fee-aware: pass stop to refuse stops that cannot survive round-trip fees (min-move gate), or risk_usd to size from risk (needs stop, else an ATR stop from venue klines). Returns the fee estimate + min-move in the result. CEX spot/futures only — never on-chain.",
     inputSchema: { type: "object", properties: {
       exchange: { type: "string", description: "CEX slug, e.g. kucoin" },
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },
@@ -381,7 +381,7 @@ export const TOOLS = [
     name: "reserve_sweep",
     title: "Sweep KuCoin futures reserve to trade",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    description: "KuCoin reserve sweep (real money on live fire): keeps `keep` units of `currency` in the futures wallet and moves the excess futures -> main -> trade in two legs carrying the same amount. Dry-run by default (plan only, zero bytes to the venue, no YOLO gate). Live fire (dryRun:false) needs the trade:execute scope AND user YOLO eligibility (kill switch off, autonomy != propose_only). KuCoin only.",
+    description: "KuCoin reserve sweep (real money on live fire): keeps `keep` units of `currency` in the futures wallet and moves the excess futures -> main -> trade in two legs carrying the same amount. Dry-run by default (plan only, zero bytes to the venue, no YOLO gate). Live fire (dryRun:false) needs the trade:execute scope AND user YOLO eligibility (kill switch off, autonomy != propose_only) — a sweep moves funds, so it mirrors transferReserve and stays gated while exits and cancels never are. KuCoin only.",
     inputSchema: { type: "object", properties: {
       exchange: { type: "string", description: "CEX slug — kucoin only (resolved to an active connection; connectionId wins when both are given)" },
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },
