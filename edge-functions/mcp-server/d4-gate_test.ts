@@ -321,6 +321,43 @@ Deno.test("D4: an entry stays blocked while a close of the same pair lands", asy
   assert.equal(close.isError, false, `the unwind must land: ${close.text}`);
 });
 
+/* ── seam-level strict-decimal sites ────────────────────────────────────── */
+
+Deno.test("strict parse at the seam: close_position size refuses lenient forms", async () => {
+  const posture: Posture = { killSwitch: false, autonomy: "full", scopes: ["mcp:read", "trade:execute"] };
+  for (const bad of ["5abc", "1,5", "0x10", "", "   ", "NaN", "Infinity", "-Infinity"]) {
+    const cell = await callTool(posture, "close_position", {
+      exchange: "kucoin", pair: "BTC/USDT", side: "long", size: bad,
+    });
+    assert.equal(cell.isError, true, `size ${JSON.stringify(bad)} must be refused`);
+    assert.match(cell.text, /size must be a positive finite decimal/, `size ${JSON.stringify(bad)} refusal text`);
+    assert.equal(cell.cex.length, 0, `size ${JSON.stringify(bad)} must reach no venue`);
+  }
+});
+
+Deno.test("strict parse at the seam: propose_bracket amount and close-all limit_price", async () => {
+  const posture: Posture = { killSwitch: false, autonomy: "full", scopes: ["mcp:read", "trade:propose"] };
+  const bracketArgs = {
+    exchange: "kucoin", pair: "BTC/USDT", side: "buy", entry_type: "limit", entry_price: 100,
+    stop_price: 90, take_profits: [{ price: 110, weight: 1 }], rationale: "test",
+  };
+  for (const bad of ["5abc", "1,5", "0x10", "", "   ", "NaN", "Infinity"]) {
+    const bracket = await callTool(posture, "propose_bracket", { ...bracketArgs, amount: bad });
+    assert.equal(bracket.isError, true, `propose_bracket amount ${JSON.stringify(bad)} must be refused`);
+    assert.match(answer(bracket), /needs amount > 0 in base units/, `amount ${JSON.stringify(bad)}: ${answer(bracket)}`);
+    assert.equal(bracket.writes.length, 0, `amount ${JSON.stringify(bad)} must record no proposal`);
+  }
+
+  for (const bad of ["1,5", "0x10", "", "   ", "NaN", "-Infinity"]) {
+    const closeAll = await callTool(posture, "propose_close_all_positions", {
+      exchange: "kucoin", order_type: "limit", limit_price: bad, rationale: "test",
+    });
+    assert.equal(closeAll.isError, true, `propose_close_all_positions limit_price ${JSON.stringify(bad)} must be refused`);
+    assert.match(answer(closeAll), /needs limit_price > 0/, `limit_price ${JSON.stringify(bad)}: ${answer(closeAll)}`);
+    assert.equal(closeAll.writes.length, 0, `limit_price ${JSON.stringify(bad)} must record no proposal`);
+  }
+});
+
 /* ── restore the runtime ────────────────────────────────────────────────── */
 
 Deno.test("harness cleanup: Deno.serve restored", () => {

@@ -41,6 +41,7 @@ import { ok } from "../_shared/respond.ts";
 import { fetchWithTimeout } from "../_shared/http.ts";
 import type { AnyClient } from "../_shared/clients.ts";
 import { GRANTABLE_SCOPES } from "../_shared/mcp-auth.ts";
+import { parseStrictDecimal } from "./strict-decimal.ts";
 import { JEV_CONSULT_CONTRACT } from "../agent-chat/jev-gate.ts";
 // Canonical JEV market-param properties (C10-10): the field set MCP
 // analyze_market shares with chat consult_jev. Imported — never redefined
@@ -757,13 +758,17 @@ export function validateProposalText(
   return { ok: true, value: v };
 }
 
-/** Positive number (prices, amounts, sizes). Rejects 0/null/NaN placeholders. */
+/** Positive number (prices, amounts, sizes). Rejects 0/null/NaN placeholders.
+ *
+ * Strict: a numeric string must be a decimal (or exponent) literal, so
+ * `"0x10"` (16), `"5abc"` (5) and `"1,5"` (1) are refused instead of being
+ * coerced into a price nobody typed. See ./strict-decimal.ts. */
 export function validatePositiveNumber(
   raw: unknown, field: string,
 ): { ok: true; value: number } | { ok: false; error: string } {
-  const n = typeof raw === "number" ? raw : Number(String(raw ?? "").trim());
-  if (!Number.isFinite(n) || n <= 0) return { ok: false, error: `${field} must be > 0 — never 0/null placeholders` };
-  return { ok: true, value: n };
+  const out = parseStrictDecimal(raw, {});
+  if (!out.ok) return { ok: false, error: `${field} must be > 0 — never 0/null placeholders (got ${out.echo})` };
+  return { ok: true, value: out.value };
 }
 
 /** Optional positive number (fee_usd, amount, confidence extras). */

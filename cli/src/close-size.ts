@@ -14,8 +14,11 @@
  *
  * Mirrors `edge-functions/mcp-server/close-size.ts` and, through it,
  * `jw3_ai supabase/functions/_shared/close-size.ts`: same forms, same
- * decimal, same refusals.
+ * decimal, same refusals. The decimal itself is `./strict-decimal.ts`, the
+ * one the flag layer uses too, so a size cannot be strict here and lenient
+ * on the way in.
  */
+import { strictDecimal } from "./strict-decimal.js";
 
 /** The caller's close size, normalised. */
 export type CloseSizeAsk =
@@ -23,9 +26,6 @@ export type CloseSizeAsk =
   | { omitted: true; size: null }
   /** A caller-supplied size, in the unit the positions tool published. */
   | { omitted: false; size: number };
-
-/** A decimal or exponent literal — `Number()` alone would accept "0x10". */
-const NUMERIC = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
 /**
  * Parse the `--size` flag.
@@ -39,9 +39,8 @@ export function parseCloseSizeFlag(raw: string | undefined): CloseSizeAsk {
   if (raw === undefined) return { omitted: true, size: null };
   // Trimmed, then STRICT: `Number()` alone accepts "0x10", "0b11" and " ",
   // and its NaN form is what let a prefix like "5abc" reach parseFloat paths.
-  const text = raw.trim();
-  const n = Number(text);
-  if (!NUMERIC.test(text) || !Number.isFinite(n) || n <= 0) {
+  const n = strictDecimal(raw);
+  if (n === null || n <= 0) {
     throw new Error(
       `Bad --size ${JSON.stringify(raw)}: must be a positive decimal number, e.g. --size 2.5 — nothing was called.`,
     );

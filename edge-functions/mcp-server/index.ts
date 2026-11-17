@@ -93,6 +93,7 @@ import {
 } from "../agent-chat/read-tools.ts";
 import { buildWalletReads } from "./onchain-reads.ts";
 import { parseCloseSizeArg } from "./close-size.ts";
+import { parseStrictDecimal } from "./strict-decimal.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
@@ -819,7 +820,12 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             entryPrice = ep.value;
           }
           const amountRaw = typeof args.amount === "string" ? args.amount.trim() : "";
-          if (!amountRaw || !Number.isFinite(parseFloat(amountRaw)) || parseFloat(amountRaw) <= 0) {
+          // STRICT: the proposal records the SIZE a human will later approve.
+          // `parseFloat` reads "5abc" as 5 and "1,5" as 1 — a different trade
+          // from the one the operator meant, and the approval card would look
+          // perfectly valid.
+          const amountCheck = parseStrictDecimal(amountRaw, {});
+          if (!amountRaw || !amountCheck.ok) {
             return toolError(body.id, "validation: propose_bracket needs amount > 0 in base units");
           }
           const stop = validatePositiveNumber(args.stop_price, "stop_price");
@@ -965,7 +971,11 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           let limitPrice: string | null = null;
           const limitRaw = typeof args.limit_price === "string" ? args.limit_price.trim() : "";
           if (orderTypeRaw === "limit") {
-            if (!limitRaw || !Number.isFinite(parseFloat(limitRaw)) || parseFloat(limitRaw) <= 0) {
+            // STRICT: a flatten limit that parses as a prefix ("1,5" → 1) is a
+            // close at a price nobody chose — and this card is a whole-account
+            // flatten. The stored value stays the caller's own decimal text.
+            const limitCheck = parseStrictDecimal(limitRaw, {});
+            if (!limitRaw || !limitCheck.ok) {
               return toolError(body.id, "validation: propose_close_all_positions needs limit_price > 0 for order_type=limit");
             }
             limitPrice = limitRaw;

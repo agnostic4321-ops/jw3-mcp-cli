@@ -24,7 +24,13 @@
  * `"5abc"` as 5, and the venue-side validator can no longer catch the
  * mistake, because by then it is already a valid number. A silent 5x
  * under-close is worse than a refusal.
+ *
+ * The parse itself now lives in `./strict-decimal.ts` — the one strict
+ * decimal every amount/size/price on this surface uses — so `close_position`
+ * and `execute_trade` cannot drift apart. This module keeps the close-specific
+ * FORMS (omitted = full close) and the refusal wording.
  */
+import { describeRaw, parseStrictDecimal } from "./strict-decimal.ts";
 
 /** The caller's close size, normalised. */
 export type CloseSizeAsk =
@@ -32,20 +38,6 @@ export type CloseSizeAsk =
   | { omitted: true; size: null }
   /** A caller-supplied size, in the unit the positions tool published. */
   | { omitted: false; size: number };
-
-/** A decimal or exponent literal — `Number()` alone would accept "0x10". */
-const NUMERIC = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
-
-/** How a bad value is echoed in the refusal — bounded, never `[object Object]`. */
-function describe(raw: unknown): string {
-  if (typeof raw === "number") return String(raw);
-  if (typeof raw === "string") return JSON.stringify(raw.length > 40 ? `${raw.slice(0, 40)}…` : raw);
-  if (raw === null) return "null";
-  const t = typeof raw;
-  if (t === "object") return Array.isArray(raw) ? "array" : "object";
-  if (t === "boolean") return `${raw} (boolean)`;
-  return String(raw);
-}
 
 /**
  * Normalise the caller's `size`.
@@ -58,21 +50,11 @@ function describe(raw: unknown): string {
  */
 export function parseCloseSizeArg(raw: unknown): CloseSizeAsk {
   if (raw == null) return { omitted: true, size: null };
-  if (typeof raw !== "number" && typeof raw !== "string") {
+  const out = parseStrictDecimal(raw, {});
+  if (!out.ok) {
     throw new Error(
-      `size must be a positive finite decimal — got ${describe(raw)}; omit size to close the whole position, or pass the size the positions tool reported for this venue`,
+      `size must be a positive finite decimal — got ${describeRaw(raw)}; omit size to close the whole position, or pass the size the positions tool reported for this venue`,
     );
   }
-  // A numeric string is trimmed (a JSON caller may pad it); a number is taken
-  // as-is. `Number()` alone is NOT enough: it accepts "0x10" and " ".
-  const text = typeof raw === "string" ? raw.trim() : null;
-  const numeric = typeof raw === "number"
-    ? Number.isFinite(raw)
-    : NUMERIC.test(text as string) && Number.isFinite(Number(text));
-  if (!numeric || Number(raw) <= 0) {
-    throw new Error(
-      `size must be a positive finite decimal — got ${describe(raw)}; omit size to close the whole position, or pass the size the positions tool reported for this venue`,
-    );
-  }
-  return { omitted: false, size: Number(raw) };
+  return { omitted: false, size: out.value };
 }

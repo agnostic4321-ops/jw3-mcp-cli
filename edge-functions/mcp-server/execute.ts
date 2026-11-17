@@ -31,6 +31,7 @@ import {
 } from "./tools.ts";
 import { claimExecuteIdempotency, isDedupedFill } from "../_shared/execute-guard.ts";
 import { recordExecutionTrail } from "./proposal-store.ts";
+import { parseStrictDecimal } from "./strict-decimal.ts";
 
 /** Idempotency window: replays within 10 minutes of the first attempt. */
 export const IDEMPOTENCY_WINDOW_MS = 10 * 60_000;
@@ -220,7 +221,15 @@ export async function handleExecuteTrade(
   let sizing: Record<string, unknown> | null = null;
   let entryPx: number | null = null;
   let markPx: number | null = null;
-  const priceArg = typeof args.price === "string" && args.price.trim() !== "" ? Number(args.price) : NaN;
+  const priceParsed = args.price === undefined || args.price === null ? null : parseStrictDecimal(args.price, {});
+  if (priceParsed !== null && !priceParsed.ok) {
+    // STRICT and NOT optional-when-blank: a price that is present but is not
+    // a decimal (blank, "5abc", "1,5", "0x10", ±Infinity) is refused. Omit
+    // the field for a market order — a blank must never read as "omitted",
+    // and `Number("0x10")` must never arm a limit at 16.
+    return toolError(id, `validation: execute_trade price must be a positive decimal when provided (got ${priceParsed.echo})`);
+  }
+  const priceArg = priceParsed !== null && priceParsed.ok ? priceParsed.value : NaN;
   if (Number.isFinite(priceArg) && priceArg > 0) entryPx = priceArg;
   // Live mark via cex-proxy — the reference for the ATR stop, the limit-vs-mark
   // guard and the notional estimate. Null when unreadable (never a guess).
@@ -321,9 +330,14 @@ export async function handleExecuteTrade(
       capped: sized.capped, ...(sized.note ? { note: sized.note } : {}),
     };
   }
-  if (!amount || !Number.isFinite(parseFloat(amount)) || parseFloat(amount) <= 0) {
+  // STRICT: a size is a decimal. `parseFloat` reads "5abc" as 5 and "1,5" as
+  // 1 — a silent 5x under-order (or worse, a whole-leg close) the venue can
+  // no longer catch, because it receives a valid number.
+  const amountParsed = parseStrictDecimal(amount, {});
+  if (!amount || !amountParsed.ok) {
     return toolError(id, "validation: execute_trade needs amount > 0 in base units (or risk_usd to size from risk)");
   }
+  const amountNum = amountParsed.value;
   // C5-05: an autonomous limit priced far from the mark is a cap bypass in
   // waiting — the venue fills at the book, not at the limit (security audit
   // F3). Same rule, same module and same wording as the app's autonomous
@@ -340,7 +354,7 @@ export async function handleExecuteTrade(
   // Risk-priced notional: the WORSE of the limit and the live mark, so a
   // marketable limit cannot under-state exposure (the same orderNotional the
   // app sizes caps with). Null price → null estimate, never a guess.
-  const qtyNum = parseFloat(amount);
+  const qtyNum = amountNum;
   const notionalUsd = orderNotional(qtyNum, priceArg > 0 ? priceArg : null, markPx);
   // TP side check (fail-closed when the entry price is known): a TP on the
   // wrong side of the entry would trigger instantly as a market st-order.
@@ -412,7 +426,7 @@ export async function handleExecuteTrade(
   // not (older deploy) and the reference price is known.
   let feeEconomics: unknown = (out as { feeEconomics?: unknown })?.feeEconomics ?? null;
   if (feeEconomics == null && entryPx != null) {
-    const qtyNum = parseFloat(amount);
+    const qtyNum = amountNum;
     if (Number.isFinite(qtyNum) && qtyNum > 0) {
       const est = estimateRoundTrip({
         venue: target.exchange, market: marketKind,

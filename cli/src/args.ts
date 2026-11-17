@@ -2,6 +2,7 @@
  * Shared CLI flag helpers — the single copy used by index.ts dispatch.
  * Pure + unit-tested: parsing never touches the network.
  */
+import { strictDecimalOrNaN } from "./strict-decimal.js";
 
 /** Value of `--flag value` or `--flag=value`; undefined when absent. */
 export function flagOf(rest: string[], flag: string): string | undefined {
@@ -27,8 +28,8 @@ export function flagAny(rest: string[], ...flags: string[]): string | undefined 
 export function numAny(rest: string[], dflt: number, ...flags: string[]): number {
   const raw = flagAny(rest, ...flags);
   if (raw === undefined) return dflt;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : NaN;
+  // STRICT: "0x10" is not 16 and "5abc" is not 5. NaN makes needNum refuse.
+  return strictDecimalOrNaN(raw);
 }
 
 /** posOf across aliases. */
@@ -45,8 +46,7 @@ export function posAny(rest: string[], dflt: number, ...flags: string[]): number
 export function numOf(rest: string[], flag: string, dflt: number): number {
   const raw = flagOf(rest, flag);
   if (raw === undefined) return dflt;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : NaN;
+  return strictDecimalOrNaN(raw);
 }
 
 /**

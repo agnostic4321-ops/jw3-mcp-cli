@@ -71,6 +71,7 @@ import { cmdReconcile } from "./commands/reconcile.js";
 import { cmdHeat } from "./commands/heat.js";
 import { clampInt, flagAny, flagOf, needNum, needNumAny, numAny, numOf, posAny, posOf, refusePaperFlag } from "./args.js";
 import { parseCloseSizeFlag } from "./close-size.js";
+import { strictDecimal, strictDecimalOrNaN } from "./strict-decimal.js";
 import { helpFor, renderHelp } from "./help.js";
 
 /**
@@ -253,7 +254,9 @@ export const ROUTES: CliRoute[] = [
       const pair = flagOf(g.rest, "--pair") ?? "";
       const sideRaw = (flagOf(g.rest, "--side") ?? (rest.includes("--short") ? "short" : rest.includes("--long") ? "long" : "")).toLowerCase();
       const sizeRaw = flagOf(g.rest, "--size");
-      const size = sizeRaw === undefined ? NaN : Number(sizeRaw);
+      // STRICT: "0x10" is not 16 and "1,5" is not 1 — a trail sized by a
+      // coerced literal guards the wrong quantity.
+      const size = sizeRaw === undefined ? NaN : strictDecimalOrNaN(sizeRaw);
       const activationPct = numOf(g.rest, "--activation-pct", 0.25);
       // --backoff-pct is an alias of --bounceback-pct (same trailing engine).
       const backoffRaw = flagOf(g.rest, "--backoff-pct");
@@ -317,7 +320,9 @@ export const ROUTES: CliRoute[] = [
       const bouncePct = numOf(g.rest, "--bounce-pct", BOUNCE_DEFAULT_PCT);
       const lookbackMin = numOf(g.rest, "--lookback-min", BOUNCE_DEFAULT_LOOKBACK_MIN);
       const sizeRaw = flagOf(g.rest, "--size");
-      const size = sizeRaw === undefined ? undefined : Number(sizeRaw);
+      // STRICT: same rule as trail — a bounce sized by a coerced literal is a
+      // different trade (and "1,5" would fire at 1).
+      const size = sizeRaw === undefined ? undefined : strictDecimalOrNaN(sizeRaw);
       if (!pair || !pair.includes("/")) {
         console.error("Usage: jw3 bounce --pair SOL/USDT --side short [--bounce-pct 0.4] [--lookback-min 60] [--size …] [--yes] [--json]");
         process.exitCode = 2;
@@ -745,11 +750,12 @@ export const ROUTES: CliRoute[] = [
     run: async (cmd, sub, tail) => {
       // Local paper-trading accounts — zero venue contact. Validation lives
       // in the paper commands (exit 2, nothing written on bad input); the
-      // router only parses flags through.
+      // router only parses flags through, STRICTLY: `Number("0x10")` would
+      // open a 16 USD account where the operator typed something else.
       const g = globals(tail);
       const numFlag = (f: string): number | undefined => {
         const v = flagOf(g.rest, f);
-        return v === undefined ? undefined : Number(v);
+        return v === undefined ? undefined : strictDecimalOrNaN(v);
       };
       const paperSubs = new Set([
         "create", "fund", "reset", "list", "execute",
@@ -1444,9 +1450,13 @@ export const ROUTES: CliRoute[] = [
     run: async (cmd, sub, tail) => {
       const g = globals(tail);
       if (refusePaperFlag(g.rest, "jw3 execute")) return;
+      // STRICT: --amount/--price/--stop/--tp/--risk-usd/--leverage are the
+      // numbers a real order is built from. `Number("0x10")` is 16 and
+      // `Number("5abc")` is NaN-but-truncatable downstream, so a coerced
+      // literal would send a size nobody typed.
       const numFlag = (f: string): number | undefined => {
         const v = flagOf(g.rest, f);
-        return v === undefined ? undefined : Number(v);
+        return v === undefined ? undefined : strictDecimalOrNaN(v);
       };
       const tpLegsParsed = parseTpLegsFlag(flagOf(g.rest, "--tp-legs"));
       if (tpLegsParsed.error) {
@@ -1543,13 +1553,29 @@ export const ROUTES: CliRoute[] = [
     run: async (cmd, sub, tail) => {
       const g = globals(tail);
       if (refusePaperFlag(g.rest, "jw3 exits")) return;
+      // STRICT: --sl/--tp/--quantity are the prices and size of a REAL exit
+      // leg. A present flag that is not a decimal is refused here (exit 2,
+      // nothing called) — `Number("0x10")` would arm a stop at 16, and
+      // `Number("1,5")` is NaN that a later `??` could silently drop.
+      const numOpt = (f: string): number | undefined => {
+        const v = flagOf(g.rest, f);
+        if (v === undefined) return undefined;
+        const n = strictDecimal(v);
+        return n === null ? NaN : n;
+      };
+      const sl = numOpt("--sl");
+      const tp = numOpt("--tp");
+      const quantity = numOpt("--quantity");
+      if (sl !== undefined && !needNum(sl, "--sl", g.rest)) return;
+      if (tp !== undefined && !needNum(tp, "--tp", g.rest)) return;
+      if (quantity !== undefined && !needNum(quantity, "--quantity", g.rest)) return;
       await cmdExits({
         exchange: flagOf(g.rest, "--exchange") ?? "",
         pair: flagOf(g.rest, "--pair") ?? "",
-        sl: flagOf(g.rest, "--sl") === undefined ? undefined : Number(flagOf(g.rest, "--sl")),
-        tp: flagOf(g.rest, "--tp") === undefined ? undefined : Number(flagOf(g.rest, "--tp")),
+        sl,
+        tp,
         market: flagOf(g.rest, "--market"),
-        quantity: flagOf(g.rest, "--quantity") === undefined ? undefined : Number(flagOf(g.rest, "--quantity")),
+        quantity,
         yes: g.rest.includes("--yes"),
         json: g.json,
         url: g.url,
