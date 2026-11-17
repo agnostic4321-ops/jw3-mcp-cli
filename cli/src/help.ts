@@ -306,7 +306,7 @@ export const COMMANDS: CommandHelp[] = [
   },
   {
     paths: ["close"],
-    usage: ["jw3 close --exchange kucoin --pair BTC/USDT --side long|short [--size QTY] --yes [--json]   QTY = the size the positions tool reported for this venue (contracts on OKX swaps, the contract's own size on Kraken, base units elsewhere); omit it to close the whole leg on the named side — okx, binance, bybit, bitget, gateio, kucoin, bingx and kraken close it, MEXC refuses (no close path)"],
+    usage: ["jw3 close --exchange kucoin --pair BTC/USDT --side long|short [--size QTY] --yes [--json]   QTY = the size the positions tool reported for this venue (contracts on OKX swaps, the contract's own size on Kraken, base units elsewhere); omit it to close the whole leg on the named side — okx, binance, bybit, bitget, gateio, kucoin, bingx and kraken close it, mexc and coinbase refuse (no close path)"],
   },
   {
     paths: ["exits"],

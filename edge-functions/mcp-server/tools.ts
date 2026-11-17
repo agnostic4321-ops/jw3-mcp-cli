@@ -267,14 +267,14 @@ export const TOOLS = [
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },
       pair: { type: "string", description: "e.g. BTC/USDT" },
       side: { type: "string", enum: ["long", "short"], description: "Side of the OPEN position" },
-      size: { type: "string", description: "Size to close, in the unit the positions tool reported for this venue — contracts on OKX swaps, the contract's own size on Kraken, base units elsewhere. Omit to close the whole leg on the named side: okx, binance, bybit, bitget, gateio, kucoin, bingx and kraken close it, MEXC refuses (no close path). Or pass a smaller amount to reduce partially" },
+      size: { type: "string", description: "Size to close, in the unit the positions tool reported for this venue — contracts on OKX swaps, the contract's own size on Kraken, base units elsewhere. Omit to close the whole leg on the named side: okx, binance, bybit, bitget, gateio, kucoin, bingx and kraken close it, mexc and coinbase refuse (no close path). Or pass a smaller amount to reduce partially" },
     }, required: ["exchange", "pair", "side"], additionalProperties: false },
   },
   {
     name: "set_exits",
     title: "Arm position exits",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-    description: "Arm or replace venue-native SL and/or TP on an open CEX position (spot or futures across binance, bybit, okx, kucoin, gateio, mexc, bitget, bingx, coinbase, kraken). Clears existing stops on the pair and arms the new legs sized against the live position. Needs trade:execute. EXITS ARE NEVER BLOCKED BY THE KILL SWITCH (D4): arming or replacing a stop or target always lands, even with the switch on or autonomy=propose_only — those gate NEW positions only.",
+    description: "Arm or replace venue-native SL and/or TP on an open CEX position. Spot legs work on every venue; a LINEAR (futures) leg only on binance, bybit, okx, kucoin, gateio, bitget, bingx and kraken — mexc and coinbase have no linear exit path and refuse one. Clears existing stops on the pair and arms the new legs sized against the live position. Needs the trade:execute scope AND the per-call kill-switch/autonomy check (kill switch off and autonomy != propose_only). set_exits is NOT a D4-relaxed exit yet: the exit-leg builder still ignores the account's position mode, so on a hedge or long-short account it cannot prove a leg is a close rather than an open. close_position and cancel_order are the tools that pass a tripped switch; this one stays gated until the builder fix ships.",
     inputSchema: { type: "object", properties: {
       exchange: { type: "string", description: "CEX slug, e.g. binance, bybit, okx, kucoin, gateio, mexc, bitget, bingx, coinbase, kraken" },
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },

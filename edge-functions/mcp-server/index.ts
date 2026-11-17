@@ -1039,6 +1039,10 @@ Deno.serve(withHandler("mcp-server", async (req) => {
         // and NOTHING else; an "entry" keeps the full YOLO eligibility check.
         // cex-proxy stays the enforcement point for anything it cannot prove
         // is an exit — this gate is not the place to second-guess it.
+        //
+        // EXCEPT set_exits: it passes "entry" on purpose until the cex-proxy
+        // exit-leg mode fix ships (VKS-D4-1/2/3, see its call site below).
+        // Its builder cannot yet prove a hedge / long-short leg is a close.
         const writeGate = async (
           tool: string,
           intent: "entry" | "exit" | "cancel" = "entry",
@@ -1116,10 +1120,20 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           return toolOk(body.id, out);
         }
         if (name === "set_exits") {
-          // EXIT intent: arming or replacing a stop/target is never blocked by
-          // the kill switch (D4). It is the call that makes a live position
-          // safe, and cex-proxy's `updatePositionExits` takes no gate either.
-          const gate = await writeGate("set_exits", "exit");
+          // ENTRY intent ON PURPOSE — not a D4 exit until the cex-proxy
+          // exit-leg mode fix ships. VKS-D4-1/2/3: `updateNonKucoinPositionExits`
+          // never passes the resolved position mode into `placeVenueOrderExits`
+          // (`bitgetCtx` / `bingxMode` / the OKX `posSide`), so on a Bitget
+          // HEDGE account the "exit" leg is `{side:"sell", reduceOnly:"YES"}`
+          // with no `tradeSide` — either a rejection or an OPEN short — with
+          // BingX hedge and OKX long/short the same unproven class. A leg that
+          // cannot be proven to be a close must not land under a relaxed gate,
+          // so this keeps scope AND `requireYoloEligible`. Flip it back to
+          // "exit" only once that builder reads the mode and the venue
+          // matrices prove a close on hedge/dual-side accounts.
+          // `close_position` and `cancel_order` stay relaxed: their bodies are
+          // reduce-only and clamped at the live leg, or cancel endpoints only.
+          const gate = await writeGate("set_exits", "entry");
           if (!gate.ok) return gate.response;
           const sl = typeof args.slPrice === "number" ? args.slPrice : NaN;
           const tp = typeof args.tpPrice === "number" ? args.tpPrice : NaN;

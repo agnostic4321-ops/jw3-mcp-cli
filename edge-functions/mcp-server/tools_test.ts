@@ -915,18 +915,21 @@ Deno.test("mcp close_position: index.ts routes size through the strict parse", a
   );
 });
 
-Deno.test("mcp close_position: omitting size is the whole-leg close at the eight venues (ship-after-W0A-3)", () => {
+Deno.test("mcp close_position: omitting size is the whole-leg close at the eight close-path venues", () => {
   // W0A2-CLOSE6 makes an omitted size resolve from each venue's own live row.
   // The wording is only true once W0A-3 ships, which is why it lands in its
   // own commit — but the tool must then say so instead of leaving "omit to
-  // close the entire position" to guesswork about MEXC.
+  // close the entire position" to guesswork about the venues with no close
+  // path. VKS-D4-4: there are TWO of those, mexc AND coinbase, and naming
+  // only MEXC made coinbase read as if it would close.
   const props = byName("close_position").inputSchema.properties as Record<string, { description?: string }>;
   const d = String(props.size?.description ?? "");
   assert.match(d, /omit/i, `the omitted form must be documented: ${d}`);
   for (const venue of ["okx", "binance", "bybit", "bitget", "gateio", "kucoin", "bingx", "kraken"]) {
     assert.ok(d.includes(venue), `the omitted-size contract must name ${venue}: ${d}`);
   }
-  assert.match(d, /MEXC refuses/i, `the omitted-size contract must state the MEXC exception: ${d}`);
+  assert.match(d, /mexc and coinbase refuse/i, `the omitted-size contract must name BOTH refusing venues: ${d}`);
+  assert.ok(!/\bMEXC refuses \(no close path\)/.test(d), `mexc must not be the only named exception: ${d}`);
 });
 
 Deno.test("mcp annotations: every tool has annotations and a non-empty description", () => {
@@ -944,13 +947,15 @@ Deno.test("mcp annotations: every tool has annotations and a non-empty descripti
   }
 });
 
-Deno.test("mcp descriptions: D4 — exits and cancels are never kill-switch gated, entries are", () => {
+Deno.test("mcp descriptions: D4 — closes and cancels are never kill-switch gated", () => {
   // The description is what the MODEL reads before it decides whether an
   // unwind is possible. Before D4 it promised a "per-call kill-switch/
-  // autonomy check" for close/cancel/exits, which is exactly the state that
-  // blocked a watchdog unwind. Each exit-class tool must say the switch does
-  // not stop it, and must keep naming the scope it DOES need.
-  for (const name of ["close_position", "set_exits", "cancel_order"]) {
+  // autonomy check" for close/cancel, which is exactly the state that
+  // blocked a watchdog unwind. VKS proved these two cannot open a position
+  // (reduce-only, clamped at the live leg / cancel endpoints only), so each
+  // must say the switch does not stop it, and must keep naming the scope it
+  // DOES need.
+  for (const name of ["close_position", "cancel_order"]) {
     const d = byName(name).description;
     assert.match(d, /never blocked by the kill switch/i, `${name} must say exits/cancels are never blocked by the kill switch`);
     assert.match(d, /trade:execute/, `${name} must still name the trade:execute scope`);
@@ -971,4 +976,30 @@ Deno.test("mcp descriptions: D4 — exits and cancels are never kill-switch gate
   const sweep = byName("reserve_sweep").description;
   assert.match(sweep, /kill switch off, autonomy != propose_only/i, "reserve_sweep stays gated");
   assert.match(sweep, /mirrors? transferReserve/i, "reserve_sweep must say it mirrors transferReserve");
+});
+
+Deno.test("mcp descriptions: set_exits stays behind the per-call gate until the exit-leg mode fix", () => {
+  // VKS-D4-1/2/3: set_exits reaches an exit-leg builder that ignores the
+  // account's position mode, so on a hedge / long-short account the leg is
+  // not provably a close (on the Bitget shape it can be an OPEN short). The
+  // tool therefore keeps the FULL gate, and the text must say so — a model
+  // that reads "never blocked" here would try to arm an exit that is refused.
+  const d = byName("set_exits").description;
+  assert.match(d, /per-call kill-switch/i, `set_exits must say it still runs the per-call kill-switch/autonomy check: ${d}`);
+  assert.match(d, /kill switch off/i, `set_exits must name the switch state it needs: ${d}`);
+  assert.match(d, /autonomy != propose_only/i, `set_exits must name the autonomy it needs: ${d}`);
+  assert.match(d, /trade:execute/, `set_exits must still name the trade:execute scope: ${d}`);
+  assert.ok(
+    !/never blocked by the kill switch/i.test(d),
+    `set_exits must NOT promise the D4 exit pass while VKS-D4-1/2/3 is open: ${d}`,
+  );
+  // VKS-D4-5: a LINEAR exit at mexc or coinbase is refused — only spot legs
+  // exist there, so the description must not advertise futures/single-list
+  // coverage across all ten venues.
+  assert.match(d, /mexc and coinbase/i, `set_exits must name the two spot-only venues: ${d}`);
+  assert.match(d, /linear/i, `set_exits must say the linear refusal is what the two venues do: ${d}`);
+  assert.ok(
+    !/spot or futures across/i.test(d),
+    `set_exits must not advertise spot or futures across every venue: ${d}`,
+  );
 });

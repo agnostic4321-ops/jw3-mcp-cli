@@ -80,7 +80,7 @@ describe("close --size: the dispatcher refuses before any call", () => {
 });
 
 describe("close --size: HELP states the omitted-size contract (ship-after-W0A-3)", () => {
-  it("names the eight venues and the MEXC exception", async () => {
+  it("names the eight close-path venues and both refusing venues", async () => {
     const { COMMANDS } = await import("./help.js");
     const entry = COMMANDS.find((c) => c.paths.includes("close"));
     assert.ok(entry, "the registry must carry a close entry");
@@ -89,7 +89,9 @@ describe("close --size: HELP states the omitted-size contract (ship-after-W0A-3)
     for (const venue of ["okx", "binance", "bybit", "bitget", "gateio", "kucoin", "bingx", "kraken"]) {
       assert.ok(usage.includes(venue), `help must name ${venue}: ${usage}`);
     }
-    assert.match(usage, /MEXC refuses/i, `help must state the MEXC exception: ${usage}`);
+    // VKS-D4-4: coinbase has no closePosition branch either, so MEXC alone
+    // made coinbase look like it would close.
+    assert.match(usage, /mexc and coinbase refuse/i, `help must name BOTH refusing venues: ${usage}`);
   });
 });
 
