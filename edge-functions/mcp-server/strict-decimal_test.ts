@@ -215,7 +215,11 @@ Deno.test("execute_trade amount: lenient forms are refused before any venue cont
 });
 
 Deno.test("execute_trade amount: a strict decimal dispatches the exact value", async () => {
-  for (const [good, want] of [["0.5", "0.5"], [" 5 ", " 5 "], ["1e-3", "1e-3"], ["2.5", "2.5"]] as Array<[string, string]>) {
+  // The canonical `_shared/order-resolve.ts` (synced, MCP-SHIP3) re-emits the
+  // caller's own decimal but TRIMS surrounding whitespace, so " 5 " dispatches
+  // as "5" — the same number, and a size is never re-rendered (0.00000001 must
+  // not become "1e-8", which venues refuse).
+  for (const [good, want] of [["0.5", "0.5"], [" 5 ", "5"], ["1e-3", "1e-3"], ["2.5", "2.5"]] as Array<[string, string]>) {
     const admin = fakeAdmin();
     const edge = fakeEdge();
     const res = await handleExecuteTrade(ctxFor(admin, edge), "id-b", { ...TICKET, amount: good }) as Response;
@@ -223,8 +227,8 @@ Deno.test("execute_trade amount: a strict decimal dispatches the exact value", a
     assert.equal(out.__isError, false, `amount ${JSON.stringify(good)} must dispatch: ${out.message ?? ""}`);
     const sent = edge.dispatched();
     assert.equal(sent.length, 1);
-    // The wire keeps the caller's exact text: a base-unit size must never be
-    // re-rendered (0.00000001 → "1e-8" would be a different, venue-refused string).
+    // The wire keeps the caller's own decimal text (outer whitespace trimmed by
+    // the canonical shaper): a base-unit size must never be re-rendered.          
     assert.equal(sent[0].body.quantity, want, "the dispatched quantity is the caller's own decimal");
   }
 });
