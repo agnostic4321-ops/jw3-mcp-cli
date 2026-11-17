@@ -42,6 +42,7 @@ import { fetchWithTimeout } from "../_shared/http.ts";
 import type { AnyClient } from "../_shared/clients.ts";
 import { GRANTABLE_SCOPES } from "../_shared/mcp-auth.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
+import { outboundHopHeader } from "../_shared/internal-hop.ts";
 import { JEV_CONSULT_CONTRACT } from "../agent-chat/jev-gate.ts";
 // Canonical JEV market-param properties (C10-10): the field set MCP
 // analyze_market shares with chat consult_jev. Imported — never redefined
@@ -969,12 +970,47 @@ export function toolText(payload: unknown) {
   });
 }
 
+/**
+ * The acting user plus the INBOUND MCP request: everything a hop is minted from
+ * (W0B-FIX9). One value per request, passed to every `callEdge` invocation, so
+ * the relay judges a CLI order on the CLI USER's address instead of on this
+ * function's egress region (W0B-VKS8: okx+gateio from Mumbai, bitget+gateio
+ * from Frankfurt).
+ */
+export type HopContext = { req: Request; sub: string; viaPat: boolean };
+
+/** Bind this request's hop once, at the entry point where auth resolved the user. */
+export function hopFor(req: Request, sub: string, viaPat: boolean): HopContext {
+  return { req, sub, viaPat };
+}
+
+/**
+ * The `x-jw3-hop` header for ONE callee, through the ONE shared emitter
+ * (`_shared/internal-hop.ts`): chain rule (a) a valid inbound hop's ip, else
+ * (b) this user's `cf-connecting-ip`, else (c) null. `{}` for a callee that does
+ * not gate, for a missing subject, or when this function has no service key —
+ * so a call site only ever spreads it, and a client-forged inbound hop can never
+ * become the claim (the emitter re-verifies it against THIS user and target).
+ */
+export function hopHeadersFor(hop: HopContext | null | undefined, target: string): Record<string, string> {
+  if (!hop || typeof hop.sub !== "string" || hop.sub === "") return {};
+  return outboundHopHeader(hop.req, {
+    target,
+    sub: hop.sub,
+    identity: { kind: hop.viaPat ? "pat" : "jwt", sub: hop.sub },
+  });
+}
+
 export async function callEdge(
   baseUrl: string, authHeader: string, slug: string, body: Record<string, unknown>, ms = 25000,
+  hop?: HopContext | null,
 ): Promise<unknown> {
   const r = await fetchWithTimeout(`${baseUrl}/functions/v1/${slug}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": authHeader },
+    // `hop` rides EVERY hop this transport makes (MCP-SHIP3): the callee slug is
+    // the hop's target, the authenticated user is its `sub`, and the address is
+    // this user's own — never this function's region egress.
+    headers: { "Content-Type": "application/json", "Authorization": authHeader, ...hopHeadersFor(hop, slug) },
     body: JSON.stringify(body),
     timeoutMs: ms,
   });
@@ -991,8 +1027,11 @@ export type ToolCtx = {
   authHeader: string;
   viaPat: boolean;
   scopes: string[];
+  /** W0B-FIX9: the request's hop, so a split handler's own calls carry it too. */
+  hop?: HopContext | null;
   callEdge: (
     baseUrl: string, authHeader: string, slug: string, body: Record<string, unknown>, ms?: number,
+    hop?: HopContext | null,
   ) => Promise<unknown>;
 };
 

@@ -141,7 +141,7 @@ export async function handleExecuteTrade(
   ctx: ToolCtx, id: unknown, args: Record<string, unknown>,
 ): Promise<Response> {
   const corr = newCorrelationId();
-  const { admin, userId, supaUrl, authHeader, viaPat, callEdge } = ctx;
+  const { admin, userId, supaUrl, authHeader, viaPat, callEdge, hop } = ctx;
   // writeGate lives in index.ts (shared by all write tools) — the caller
   // re-checks trade:execute + YOLO eligibility before delegating here.
   // Every declared field is validated AND forwarded here (or rejected):
@@ -238,7 +238,7 @@ export async function handleExecuteTrade(
       const tk = await callEdge(supaUrl, authHeader, "cex-proxy", {
         action: "ticker", exchange: target.exchange, symbol: pairStr,
         category: marketKind === "futures" ? "linear" : "spot",
-      }, 20000) as { price?: unknown };
+      }, 20000, hop) as { price?: unknown };
       const live = Number((tk as { price?: unknown })?.price);
       return Number.isFinite(live) && live > 0 ? live : null;
     } catch {
@@ -270,7 +270,7 @@ export async function handleExecuteTrade(
       const kl = await callEdge(supaUrl, authHeader, "cex-proxy", {
         action: "ohlcv", exchange: target.exchange, symbol: pairStr,
         interval: "1h", limit: 30, category: marketKind === "futures" ? "linear" : "spot",
-      }, 25000) as { candles?: Array<{ high?: unknown; low?: unknown; close?: unknown }> };
+      }, 25000, hop) as { candles?: Array<{ high?: unknown; low?: unknown; close?: unknown }> };
       const rows = ((kl as { candles?: unknown })?.candles ?? []) as Array<Record<string, unknown>>;
       const feeProbe = estimateRoundTrip({
         venue: target.exchange, market: marketKind, notionalUsd: px, price: px,
@@ -307,7 +307,7 @@ export async function handleExecuteTrade(
       const sf = await callEdge(supaUrl, authHeader, "cex-proxy", {
         action: "symbolFilters", exchange: target.exchange,
         category: marketKind === "futures" ? "linear" : "spot",
-      }, 20000) as { filters?: Array<{ symbol?: unknown; qtyStep?: unknown; minQty?: unknown }> };
+      }, 20000, hop) as { filters?: Array<{ symbol?: unknown; qtyStep?: unknown; minQty?: unknown }> };
       const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
       const want = norm(pairStr);
       const hit = (((sf as { filters?: unknown })?.filters ?? []) as Array<Record<string, unknown>>)
@@ -405,7 +405,7 @@ export async function handleExecuteTrade(
       // caps; it verifies ownership itself (403 on a foreign id) — the ONE
       // implementation of that rule (C5-06).
       ...(agentId ? { agentId } : {}),
-    }, 45000);
+    }, 45000, hop);
   } catch (e) {
     logServer(corr, "execute_trade order rejected:", e instanceof Error ? e.message : e);
     return toolError(id, upstreamErrorText(corr));

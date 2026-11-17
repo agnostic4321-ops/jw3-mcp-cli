@@ -21,7 +21,7 @@ export async function handleDailyPrep(
   ctx: ToolCtx, id: unknown, args: Record<string, unknown>,
 ): Promise<Response> {
   const corr = newCorrelationId();
-  const { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge } = ctx;
+  const { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop } = ctx;
   // Morning brief: public fan-out + account snapshot + JEV bias per
   // name, composed by daily-prep-lib and recorded as the day's
   // "Daily analysis" in diary_day_notes (replace-or-append, so a
@@ -37,10 +37,10 @@ export async function handleDailyPrep(
   const settled = await Promise.allSettled([
     // Double cold-start (both fns redeployed) + 13 upstreams can
     // exceed 60s — allow 120s before degrading to an empty brief.
-    callEdge(supaUrl, authHeader, "daily-brief", {}, 120000),
+    callEdge(supaUrl, authHeader, "daily-brief", {}, 120000, hop),
     admin.from("exchange_connections").select("id,exchange,label,status,markets").eq("user_id", userId),
     admin.from("risk_limits").select("autonomy_level,kill_switch_enabled,max_position_usd,max_trades_per_day,max_daily_loss_usd,daily_realized_loss_usd,daily_trade_count").eq("user_id", userId).maybeSingle(),
-    callEdge(supaUrl, authHeader, "cex-proxy", { action: "tickers", exchange: "binance" }, 30000),
+    callEdge(supaUrl, authHeader, "cex-proxy", { action: "tickers", exchange: "binance" }, 30000, hop),
   ]);
   const brief = settled[0].status === "fulfilled" ? settled[0].value as Record<string, unknown> : {};
   if (settled[0].status === "rejected") {
@@ -72,8 +72,8 @@ export async function handleDailyPrep(
   // Per-connection account snapshot (positions + working orders).
   const accounts = await Promise.all(conns.map(async (c) => {
     const [posR, ordR] = await Promise.allSettled([
-      callEdge(supaUrl, authHeader, "cex-proxy", { action: "positions", connectionId: c.id, withExits: true }, 30000),
-      callEdge(supaUrl, authHeader, "cex-proxy", { action: "openOrders", connectionId: c.id }, 30000),
+      callEdge(supaUrl, authHeader, "cex-proxy", { action: "positions", connectionId: c.id, withExits: true }, 30000, hop),
+      callEdge(supaUrl, authHeader, "cex-proxy", { action: "openOrders", connectionId: c.id }, 30000, hop),
     ]);
     // cex-proxy returns raw arrays for positions/openOrders.
     const posVal = posR.status === "fulfilled" ? posR.value : null;
@@ -125,7 +125,7 @@ export async function handleDailyPrep(
     const base = { name: spec.name, pair: spec.pair, price: null as number | null, chg24h: chgOf(spec.name), pdh: null as number | null, pdl: null as number | null, atrPct: null as number | null, jev: "n/a", jevConf: null as number | null, jevError: undefined as string | undefined };
     try {
       const tfs = await buildCexTimeframes(async (b) => {
-        return await callEdge(supaUrl, authHeader, "cex-proxy", { ...b, exchange: "binance" });
+        return await callEdge(supaUrl, authHeader, "cex-proxy", { ...b, exchange: "binance" }, 25000, hop);
       }, "binance", spec.pair);
       const daily = tfs.find((t) => t.tf === "1440");
       const candles = (daily?.candles ?? []).map((c) => ({ o: c.o, h: c.h, l: c.l, c: c.c }));

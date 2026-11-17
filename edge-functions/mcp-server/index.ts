@@ -39,7 +39,7 @@ import { cacheGet, cacheSet } from "../_shared/cache.ts";
 import { JEV_TTL_MS, jevCacheKey } from "../_shared/jev-cache.ts";
 import { requireYoloEligible } from "../_shared/execute-guard.ts";
 import { buildInsightsSnapshot } from "../_shared/insights-snapshot.ts";
-import { TOOLS, anonymousDiscovery, callEdge, rpcError, rpcOk, toolError, toolOk, protectedResourceDoc, rpcAuthChallenge, MCP_PROTOCOL_VERSION, MCP_SERVER_INFO } from "./tools.ts";
+import { TOOLS, anonymousDiscovery, callEdge, hopFor, hopHeadersFor, rpcError, rpcOk, toolError, toolOk, protectedResourceDoc, rpcAuthChallenge, MCP_PROTOCOL_VERSION, MCP_SERVER_INFO } from "./tools.ts";
 import {
   GATEWAY_RATE_LIMIT,
   MAX_PROPOSAL_JEV_CHARS,
@@ -196,6 +196,12 @@ Deno.serve(withHandler("mcp-server", async (req) => {
     const { userId, authHeader } = authResult;
     const scopes = authResult.scopes ?? [];
     const viaPat = authResult.via === "pat";
+    // W0B-FIX9 (MCP half): ONE hop binder per request. Every hop this function
+    // makes into a gated relay carries `x-jw3-hop` with THIS user's own client
+    // address (`cf-connecting-ip`), so the country gate judges the user's
+    // country instead of this function's egress region (W0B-VKS8). The callee
+    // re-resolves the PAT/JWT and ignores the hop unless it names the same user.
+    const hop = hopFor(req, userId, viaPat);
     const params = body.params ?? {};
     const supaUrl = Deno.env.get("SUPABASE_URL") || "";
 
@@ -249,7 +255,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
     // result-envelope shape here.
     const readEdge: ReadEdgeFn = async (slug, body, ms) => {
       try {
-        return { ok: true, status: 200, json: await callEdge(supaUrl, authHeader, slug, body, ms) };
+        return { ok: true, status: 200, json: await callEdge(supaUrl, authHeader, slug, body, ms, hop) };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         const m = /^(\S+) (\d+): ([\s\S]*)$/.exec(msg);
@@ -261,7 +267,12 @@ Deno.serve(withHandler("mcp-server", async (req) => {
         return { ok: false, status: 502, json: { error: msg } };
       }
     };
-    const readDeps: ReadDeps = { admin, userId, supaUrl, authHeader, callEdge: readEdge };
+    const readDeps: ReadDeps = {
+      admin, userId, supaUrl, authHeader, callEdge: readEdge,
+      // The shared agent-chat read legs (polymarket-proxy / opinion-proxy) take
+      // the hop through this binder — W0B-FIX9 item 3.
+      hopHeaders: (target: string) => hopHeadersFor(hop, target),
+    };
     // Shared { error } payload → generic upstream envelope with a ref.
     // The full detail goes to the server log under the same ref; raw
     // downstream text never reaches the wire.
@@ -503,7 +514,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
                 return toolError(body.id, "validation: analyze_market needs venue+symbol (server builds candles) or a snapshot with timeframes");
               }
               const tfs = await buildCexTimeframes(async (body) => {
-                return await callEdge(supaUrl, authHeader, "cex-proxy", body, 30000);
+                return await callEdge(supaUrl, authHeader, "cex-proxy", body, 30000, hop);
               }, venue, symbol);
               if (tfs.length === 0) return toolError(body.id, "upstream: could not build candle snapshot from venue");
               snapshot = { ...snapIn, timeframes: tfs, built_by: "server" };
@@ -546,7 +557,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             const day = range.days[0];
             let out: DiaryDayOut;
             try {
-              out = await callEdge(supaUrl, authHeader, "diary-day", { day }) as DiaryDayOut;
+              out = await callEdge(supaUrl, authHeader, "diary-day", { day }, 25000, hop) as DiaryDayOut;
             } catch (e) {
               logServer(corr, "diary-day failed:", e instanceof Error ? e.message : e);
               return toolError(body.id, upstreamErrorText(corr));
@@ -1090,7 +1101,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             action: "closePosition", connectionId: target.connectionId,
             symbol: typeof args.pair === "string" ? args.pair : "",
             category: "linear", side, ...(closeSize !== null ? { size: closeSize } : {}),
-          }, 45000);
+          }, 45000, hop);
           const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
@@ -1172,7 +1183,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
               ? { referencePrice: args.referencePrice }
               : {}),
             ...(market === "spot" ? { quantity: qty } : {}),
-          }, 45000);
+          }, 45000, hop);
           const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
@@ -1188,7 +1199,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
         }
         if (name === "daily_prep") {
           return handleDailyPrep(
-            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge },
+            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
             body.id, args,
           );
         }
@@ -1246,7 +1257,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           if (market === "spot" || market === "all") {
             const out = await callEdge(supaUrl, authHeader, "cex-proxy", {
               action: "spotFills", connectionId: target.connectionId, sinceMs,
-            }, 60000);
+            }, 60000, hop);
             for (const f of ((out as { fills?: unknown[] }).fills ?? [])) {
               if (f && typeof f === "object") fills.push({ ...(f as Record<string, unknown>), market: "spot" });
             }
@@ -1254,7 +1265,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           if (market === "futures" || market === "all") {
             const out = await callEdge(supaUrl, authHeader, "cex-proxy", {
               action: "futuresFills", connectionId: target.connectionId, sinceMs,
-            }, 60000);
+            }, 60000, hop);
             for (const f of ((out as { fills?: unknown[] }).fills ?? [])) {
               if (f && typeof f === "object") fills.push({ ...(f as Record<string, unknown>), market: "futures" });
             }
@@ -1292,7 +1303,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           const want = typeof args.pair === "string" ? args.pair.toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
           const out = await callEdge(supaUrl, authHeader, "cex-proxy", {
             action: "closedPnl", connectionId: target.connectionId, sinceMs,
-          }, 60000);
+          }, 60000, hop);
           type PnlRow = { symbol?: unknown; pnl?: unknown; fees?: unknown; closedAt?: unknown };
           const filtered = (((out as { trades?: unknown[] }).trades ?? []) as PnlRow[])
             .filter((t) => !want || String(t.symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "") === want);
@@ -1359,7 +1370,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           const sinceMs = Date.now() - Math.round(days * 86_400_000);
           const out = await callEdge(supaUrl, authHeader, "cex-proxy", {
             action: "closedPnl", connectionId: target.connectionId, sinceMs,
-          }, 60000);
+          }, 60000, hop);
           const rawTrades = ((out as { trades?: unknown[] }).trades ?? []) as Array<Record<string, unknown>>;
 
           // ── THE FILLS: THE DECISIVE OWNERSHIP SIGNAL ──
@@ -1383,7 +1394,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           try {
             const fillsOut = await callEdge(supaUrl, authHeader, "cex-proxy", {
               action: "futuresFills", connectionId: target.connectionId, sinceMs,
-            }, 60000);
+            }, 60000, hop);
             const rawFills = ((fillsOut as { fills?: unknown[] }).fills ?? []) as Array<Record<string, unknown>>;
             fillReadDiagnostic = `the venue returned ${rawFills.length} fills`;
             const fills = rawFills.map((f) => ({
@@ -1688,7 +1699,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             action: "cancelOrder", connectionId: target.connectionId, orderId,
             ...(typeof args.pair === "string" && args.pair ? { symbol: args.pair } : {}),
             ...(typeof args.market === "string" && args.market ? { category: args.market === "futures" ? "linear" : "spot" } : {}),
-          }, 30000);
+          }, 30000, hop);
           const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
@@ -1702,7 +1713,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           // YOLO eligibility per call via the shared write gate.
           if (args.dryRun !== false) {
             return handleReserveSweep(
-              { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge },
+              { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
               body.id,
               args,
             );
@@ -1710,7 +1721,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           const reserveGate = await writeGate("reserve_sweep", "entry");
           if (!reserveGate.ok) return reserveGate.response;
           return handleReserveSweep(
-            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge },
+            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
             body.id,
             args,
           );
@@ -1727,7 +1738,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           const gate = await writeGate("execute_trade", "entry");
           if (!gate.ok) return gate.response;
           return handleExecuteTrade(
-            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge },
+            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
             body.id, args,
           );
         }
