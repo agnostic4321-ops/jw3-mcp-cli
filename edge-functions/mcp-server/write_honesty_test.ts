@@ -455,6 +455,66 @@ Deno.test("X3 control: a thrown 499/5xx/transport failure on close/set_exits/can
   }
 });
 
+/* ── X7 (W0A9-K F1) — a close that loses protection says so ─────────────── */
+
+const PROTECTION_WARN = {
+  ok: true,
+  orderId: "close-p1",
+  unverifiedFill: true,
+  protection: {
+    state: "unprotected",
+    message: "the stop is gone: nothing is armed for the remaining 1 lot — trigger 58000, mark 61000, remaining size 1",
+  },
+};
+
+Deno.test("X7: a close whose protection was lost warns in the text, stays NOT isError, and audits executed", async () => {
+  const cell = await callTool({ closePosition: [{ body: PROTECTION_WARN }] }, "close_position", CLOSE_ARGS);
+  assert.equal(cell.isError, false, `the close DID happen — it must not be isError: ${cell.text}`);
+  assert.match(cell.text, /^warning: /, `the text must LEAD with the protection warning: ${cell.text}`);
+  assert.match(cell.text, /nothing is armed for the remaining 1 lot/, `the protection.message must lead: ${cell.text}`);
+  assert.equal(cell.logs.length, 1);
+  assert.equal(cell.logs[0]!.status, "executed", `the close executed; the audit stays executed: ${JSON.stringify(cell.logs[0])}`);
+  assert.equal(cell.diary.length, 1, "the close keeps its Diary trail");
+  assert.equal(cell.diary[0]!.status, "closed");
+  assert.match(String(cell.diary[0]!.notes), /protection: unprotected/, `the Diary row must record the protection state: ${JSON.stringify(cell.diary[0])}`);
+});
+
+Deno.test("X7: every warning state is covered — partial/unprotected/unverified/orphaned/not_read, and unverifiedFill alone", async () => {
+  for (const state of ["partial", "unprotected", "unverified", "orphaned", "not_read"]) {
+    const cell = await callTool(
+      { closePosition: [{ body: { ok: true, orderId: "c", protection: { state, message: `protection ${state} sentence` } } }] },
+      "close_position",
+      CLOSE_ARGS,
+    );
+    assert.equal(cell.isError, false, `${state}: the close happened: ${cell.text}`);
+    assert.match(cell.text, /^warning: /, `${state}: the warning must lead: ${cell.text}`);
+    assert.match(cell.text, new RegExp(`protection ${state} sentence`), `${state}: the message must ride: ${cell.text}`);
+    assert.equal(cell.logs[0]!.status, "executed", `${state}: the audit stays executed`);
+    assert.match(String(cell.diary[0]!.notes), new RegExp(`protection: ${state}`), `${state}: the Diary records the state`);
+  }
+  // unverifiedFill alone (no protection object): still warns, with a default sentence.
+  const flagOnly = await callTool({ closePosition: [{ body: { ok: true, orderId: "c2", unverifiedFill: true } }] }, "close_position", CLOSE_ARGS);
+  assert.equal(flagOnly.isError, false, flagOnly.text);
+  assert.match(flagOnly.text, /^warning: /, flagOnly.text);
+  assert.match(String(flagOnly.diary[0]!.notes), /protection: unverified/, `${JSON.stringify(flagOnly.diary[0])}`);
+});
+
+Deno.test("X7 control: the clean protection states and a plain close stay silent (no warning)", async () => {
+  for (const state of ["not_needed", "intact", "rearmed"]) {
+    const cell = await callTool(
+      { closePosition: [{ body: { ok: true, orderId: "c", protection: { state, message: "should not lead" } } }] },
+      "close_position",
+      CLOSE_ARGS,
+    );
+    assert.equal(cell.isError, false, cell.text);
+    assert.doesNotMatch(cell.text, /^warning: /, `${state}: a clean protection state must not warn: ${cell.text}`);
+    assert.match(String(cell.diary[0]!.notes), new RegExp(`protection: ${state}`), `${state}: the state is still recorded`);
+  }
+  const plain = await callTool({}, "close_position", CLOSE_ARGS);
+  assert.equal(plain.isError, false, plain.text);
+  assert.doesNotMatch(plain.text, /^warning: /, plain.text);
+});
+
 /* ── S4a-5 — a transport/upstream throw on a write is an UNKNOWN outcome ── */
 
 const UNKNOWN_CELLS: Array<{ tool: string; args: Record<string, unknown>; action: string; answer: Answer }> = [

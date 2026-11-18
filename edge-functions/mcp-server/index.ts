@@ -95,7 +95,7 @@ import { buildWalletReads } from "./onchain-reads.ts";
 import { parseCloseSizeArg } from "./close-size.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
 // B4e-F4/F5, VKS15-F5: the ONE place a write's isError decision is made.
-import { answerWrite, answerWriteThrow, classifyWriteThrow, payloadFailure, writeLogStatus } from "./write-outcome.ts";
+import { answerCloseWrite, answerWrite, answerWriteThrow, classifyWriteThrow, closeProtectionState, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
@@ -1147,6 +1147,10 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             try {
               const pairStr = typeof args.pair === "string" ? args.pair : "";
               const now = new Date().toISOString();
+              // X7 (W0A9-K F1): a close whose protection was not proven still
+              // EXECUTED; the Diary row records the protection state so the
+              // trail says a stop/target may have been lost.
+              const protectionState = closeProtectionState(out);
               await admin.from("diary_entries").insert({
                 user_id: userId, mode: "live", source: "agent",
                 exchange: target.exchange, pair: pairStr, side,
@@ -1154,11 +1158,13 @@ Deno.serve(withHandler("mcp-server", async (req) => {
                 status: "closed", closed_at: now,
                 setup_id: null,
                 outcome: "unknown",
-                notes: `MCP close_position ${side} ${pairStr} on ${target.exchange} — venue close, outcome unscored`,
+                notes: `MCP close_position ${side} ${pairStr} on ${target.exchange} — venue close, outcome unscored${protectionState ? `; protection: ${protectionState}` : ""}`,
               });
             } catch { /* trail is best-effort; execution already recorded */ }
           }
-          return answerWrite(body.id, "close_position", out);
+          // X7: the close happened, so it stays a success — but a lost
+          // protection leads the answer as a warning (answerCloseWrite).
+          return answerCloseWrite(body.id, "close_position", out);
         }
         if (name === "set_exits") {
           // EXIT intent (D4). A stop / target is an exit leg, and the callee now

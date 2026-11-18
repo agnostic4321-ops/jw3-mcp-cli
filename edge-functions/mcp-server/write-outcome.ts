@@ -25,7 +25,7 @@
 //
 // Pure predicates + two answer builders; the builders are the only place a
 // write's `isError` decision is made, so a new write tool has one call to make.
-import { toolError, toolOk } from "./tools.ts";
+import { rpcOk, toolError, toolOk, toolText } from "./tools.ts";
 
 export type PayloadFailure = {
   /** `reason` / `code` / `error_code` when the payload carries one. */
@@ -148,4 +148,71 @@ export function answerWriteThrow(id: unknown, tool: string, error: unknown, corr
     );
   }
   return toolError(id, `refused: ${tool} — cex-proxy ${verdict.status}: ${verdict.detail} (ref ${corr})`);
+}
+
+/* ── X7 (W0A9-K F1) — a close that lost its protection says so ───────────── */
+
+/** The protection states that do NOT warn: the close kept its protection. */
+const CLEAN_PROTECTION_STATES = new Set(["not_needed", "intact", "rearmed"]);
+
+/** The `protection` object of a close payload, when it carries one. */
+function protectionOf(payload: unknown): Record<string, unknown> | null {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const prot = (payload as Record<string, unknown>).protection;
+  return prot !== null && typeof prot === "object" && !Array.isArray(prot)
+    ? prot as Record<string, unknown>
+    : null;
+}
+
+/** TRUE when the payload carries `unverifiedFill: true`. */
+function unverifiedFill(payload: unknown): boolean {
+  return payload !== null && typeof payload === "object" && !Array.isArray(payload) &&
+    (payload as Record<string, unknown>).unverifiedFill === true;
+}
+
+/**
+ * The protection state a close payload reports, or null when it reports none.
+ * `unverifiedFill:true` with no state reads as `unverified` — the flag is the
+ * shipped client's own warning signal, so it must not be state-less here.
+ */
+export function closeProtectionState(payload: unknown): string | null {
+  const prot = protectionOf(payload);
+  const state = prot ? nonEmptyString(prot.state) : null;
+  if (state !== null) return state;
+  return unverifiedFill(payload) ? "unverified" : null;
+}
+
+/**
+ * The WARNING a close payload earns, or null when there is nothing to warn
+ * about (X7 / W0A9-K F1).
+ *
+ * A close that executed but lost its protection — `unverifiedFill:true`, or a
+ * `protection.state` outside {not_needed, intact, rearmed} — is NOT an error
+ * (the close DID happen), but it must not read as a plain success either. The
+ * payload's own `protection.message` leads the answer.
+ */
+export function closeProtectionWarning(payload: unknown): string | null {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const prot = protectionOf(payload);
+  const state = closeProtectionState(payload);
+  const warns = unverifiedFill(payload) || (state !== null && !CLEAN_PROTECTION_STATES.has(state));
+  if (!warns) return null;
+  const message = prot ? nonEmptyString(prot.message) : null;
+  return message ?? `the close executed but its protection was not proven${state ? ` (protection ${state})` : ""}`;
+}
+
+/**
+ * The MCP result for a `close_position` write.
+ *
+ * A failure payload answers the table's unknown wording (answerWrite); a
+ * SUCCESS whose protection was lost stays a success result but LEADS with the
+ * protection warning, so the caller cannot read "closed" without reading that
+ * the stop/target was not proven (X7).
+ */
+export function answerCloseWrite(id: unknown, tool: string, payload: unknown): Response {
+  const failure = payloadFailure(payload);
+  if (failure !== null) return answerWrite(id, tool, payload);
+  const warning = closeProtectionWarning(payload);
+  if (warning === null) return toolOk(id, payload);
+  return rpcOk(id, { content: [{ type: "text", text: `warning: ${warning} ${toolText(payload)}` }] });
 }
