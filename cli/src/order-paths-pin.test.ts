@@ -215,10 +215,10 @@ export const SCENARIOS: Record<string, () => Promise<PinCall[]>> = {
   "live:fire": () => liveRun(liveVenue()),
   "live:preview": () => liveRun(liveVenue(), false),
   "live:entry-timeout": () => liveRun(liveVenue((c) => (c.name === "execute_trade" ? timeout() : undefined))),
-  "live:leverage-cap-retry": () =>
+  "live:leverage-cap-refusal": () =>
     liveRun(
-      liveVenue((c, nth) => {
-        if (c.name === "execute_trade" && nth === 1) throw new Error("leverage cannot exceed 5 for this position tier");
+      liveVenue((c) => {
+        if (c.name === "execute_trade") throw new Error("leverage cannot exceed 5 for this position tier");
         return undefined;
       }),
     ),

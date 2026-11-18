@@ -40,7 +40,7 @@
 import { callOrderTool, callTool, ORDER_TOOLS } from "../mcp.js";
 import { resolvePat } from "../config.js";
 import { futuresContractSpec } from "../kucoin.js";
-import { sizeTrade, type SizingDecision, type SizingProposal, liquidationPriceFor } from "./sizing.js";
+import { sizeTrade, type SizingDecision, type SizingProposal } from "./sizing.js";
 import { extractOpenOrders, type TradeCall } from "./trade.js";
 import { loadWatchdogState, watchdogEntryBlock, watchdogStatePath } from "./watchdog-state.js";
 
@@ -1099,106 +1099,37 @@ async function runCandidate(a: LiveArgs, opts: LiveOpts): Promise<LiveResult> {
     // Refused by the gate (watchdog breaker): nothing was sent.
     if (e instanceof LiveRefusal) return { status: "no-trade", reason: e.message, ticket, preflight: pre };
     const why = e instanceof Error ? e.message : String(e);
-    // The venue's leverage limit is PER POSITION TIER, not a property of
-    // the contract: a $56 position on KuCoin can carry at most x20 even
-    // though the contract record advertises 75. The sizing engine derives
-    // the leverage it wants from the stop distance; the venue may want
-    // less. "Less" is safe — it means more margin, not more risk — so the
-    // path takes the venue's number and tries again rather than dying.
+    // ── X4 (VKS5-F3): A VENUE LEVERAGE CAP IS A REFUSAL, NOT A RETRY ──
+    //
+    // This branch used to lower the ticket's leverage to the venue's
+    // number and RE-SEND the entry with a fresh idempotency key. That is
+    // a DIFFERENT intent — different margin, different liquidation
+    // distance, different risk — that the operator never approved, and
+    // the machine never re-sends an entry on its own. The venue's cap is
+    // reported as the refusal it is, with the fix the operator can take.
     const m = /leverage cannot exceed (\d+)/i.exec(why);
     if (m) {
       const venueMax = Number(m[1]);
-      if (Number.isFinite(venueMax) && venueMax > 0 && venueMax < ticket.order.leverage) {
-        const before = ticket.order.leverage;
-        ticket.order.leverage = venueMax;
-        ticket.sizing.leverage = venueMax;
-        // A DIFFERENT leverage is a DIFFERENT intent — different margin,
-        // different liquidation distance, different risk. The retry
-        // must carry a NEW idempotency key, or the server's arbiter
-        // dedupes it against the attempt that was just rejected and the
-        // trade is lost with no order placed.
-        ticket.order.idempotency_key = idemKeyFor(venueMax);
-        // The margin a lower leverage needs is more: margin = notional /
-        // leverage. The account has it; if it does not, the next
-        // preflight will say so.
-        ticket.sizing.marginRequiredUsd = ticket.sizing.notionalUsd / venueMax;
-        // A lower leverage pushes the liquidation price FURTHER away, so
-        // the ticket must say so — a stale liquidation price would
-        // understate the distance and the preflight would be reading a
-        // number the venue never accepted.
-        const liq = liquidationPriceFor(ticket.sizing.entryPrice, ticket.sizing.side, venueMax, 0.005);
-        ticket.sizing.liquidationPrice = liq;
-        ticket.sizing.liquidationDistancePct =
-          Math.abs((liq - ticket.sizing.entryPrice) / ticket.sizing.entryPrice) * 100;
-        ticket.sizing.warnings = [
-          ...(ticket.sizing.warnings ?? []),
-          `the venue caps this position at x${venueMax} (position tier) — leverage reduced from x${before}`,
-        ];
-        try {
-          await placeOrder();
-          if (deduped) {
-            const after = await readLiveAccountState(a.exchange, a.candidate.pair, call, pat, opts.url);
-            return {
-              status: "no-trade",
-              reason: `the server DEDUPED this intent at the venue's leverage cap — nothing was dispatched. The venue shows ${after.openOrderCount} open order(s) and ${after.hasOpenPosition ? "a position" : "no position"} on this pair.`,
-              ticket,
-              preflight: pre,
-              orderId,
-            };
-          }
-        } catch (e2) {
-          // ── THE CAUSE MUST BE NAMED, NOT ASSUMED ──
-          //
-          // This branch is reached after a LEVERAGE-CAP adjustment, so
-          // the old code assumed every error here was the leverage cap.
-          // Observed live: a `rate_limited` refusal was reported as
-          // "entry failed at the venue's own leverage cap (x20)" — a
-          // throttle dressed up as a venue cap, which points the
-          // operator at the wrong thing entirely (the leverage was
-          // never the problem, and no order was placed).
-          //
-          // The throttle is not merely mislabelled: it is a
-          // DEFINITIVELY-BEFORE-DISPATCH refusal, so nothing was
-          // placed and the trade can be retried after the window.
-          const msg = e2 instanceof Error ? e2.message : String(e2);
-          const throttled = /rate[_ ]?limit|too many requests/i.test(msg);
-          return {
-            status: "failed",
-            reason: throttled
-              ? `entry was REFUSED before dispatch by the server's rate limit — no order was placed and the trade can be retried: ${msg}`
-              : `entry failed at the venue's own leverage cap (x${venueMax}): ${msg}`,
-            retryable: throttled,
-            ticket,
-            preflight: pre,
-          };
-        }
-      } else {
-        return {
-          status: "failed",
-          reason: `entry failed: ${why}`,
-          // A throttle is a DEFINITIVELY-BEFORE-DISPATCH refusal, so
-          // nothing was placed and the trade can be retried. Say so
-          // in the same shape the leverage-cap path uses.
-          retryable: /rate[_ ]?limit|too many requests/i.test(why),
-          ticket,
-          preflight: pre,
-        };
-      }
-    } else {
-      // A throttle is a refusal BEFORE dispatch: nothing was placed
-      // and the trade can be retried once the window passes. It is
-      // not a venue fault, and it must not be recorded as one.
-      const throttled = /rate[_ ]?limit|too many requests/i.test(why);
       return {
         status: "failed",
-        reason: throttled
-          ? `entry was REFUSED before dispatch by the server's rate limit — no order was placed and the trade can be retried: ${why}`
-          : `entry failed: ${why}`,
-        retryable: throttled,
+        reason: `entry REFUSED by the venue's leverage cap: the venue caps this position at x${venueMax} and the ticket asked for x${ticket.order.leverage}. NO order was placed, nothing was re-sent, and your leverage was NOT changed. To pass a lower leverage, re-run with one at or below x${venueMax} — this command derives leverage from the stop distance (a wider stop derives less), and the explicit order path (jw3 execute --leverage N) takes it directly.`,
         ticket,
         preflight: pre,
       };
     }
+    // A throttle is a refusal BEFORE dispatch: nothing was placed
+    // and the trade can be retried once the window passes. It is
+    // not a venue fault, and it must not be recorded as one.
+    const throttled = /rate[_ ]?limit|too many requests/i.test(why);
+    return {
+      status: "failed",
+      reason: throttled
+        ? `entry was REFUSED before dispatch by the server's rate limit — no order was placed and the trade can be retried: ${why}`
+        : `entry failed: ${why}`,
+      retryable: throttled,
+      ticket,
+      preflight: pre,
+    };
   }
 
   // The exit legs ride the entry as venue-native orders. If the TP arm

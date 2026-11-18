@@ -159,7 +159,7 @@
       }
     }
   ],
-  "live:leverage-cap-retry": [
+  "live:leverage-cap-refusal": [
     {
       "name": "read_live_datum",
       "args": {
@@ -201,67 +201,6 @@
         "clientOid": "jw3-pin-t1-SOLUSDT",
         "idempotency_key": "jw3-pin-t1-65135226",
         "actor": "machine"
-      }
-    },
-    {
-      "name": "execute_trade",
-      "args": {
-        "exchange": "kucoin",
-        "pair": "SOL/USDT",
-        "side": "buy",
-        "amount": "6.6000000000000005",
-        "price": "150",
-        "type": "market",
-        "referencePrice": "150",
-        "market": "futures",
-        "leverage": 5,
-        "marginMode": "isolated",
-        "clientOid": "jw3-pin-t1-SOLUSDT",
-        "idempotency_key": "jw3-pin-t1-40acd3a2",
-        "actor": "machine"
-      }
-    },
-    {
-      "name": "set_exits",
-      "args": {
-        "exchange": "kucoin",
-        "pair": "SOL/USDT",
-        "slPrice": 148.8,
-        "tpPrice": 150.6,
-        "market": "futures",
-        "referencePrice": 150
-      }
-    },
-    {
-      "name": "read_live_datum",
-      "args": {
-        "exchange": "kucoin",
-        "kind": "balances"
-      }
-    },
-    {
-      "name": "read_live_datum",
-      "args": {
-        "exchange": "kucoin",
-        "kind": "positions"
-      }
-    },
-    {
-      "name": "list_open_orders",
-      "args": {
-        "exchange": "kucoin",
-        "pair": "SOL/USDT"
-      }
-    },
-    {
-      "name": "read_risk_limits",
-      "args": {}
-    },
-    {
-      "name": "reconcile_realized_pnl",
-      "args": {
-        "exchange": "kucoin",
-        "days": 2
       }
     }
   ],

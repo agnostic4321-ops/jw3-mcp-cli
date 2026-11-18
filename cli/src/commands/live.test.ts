@@ -629,12 +629,15 @@ describe("a position that cannot be protected must not be left naked", () => {
   });
 });
 
-describe("the venue's own leverage cap is a LOWER bound, not a failure", () => {
-  it("a venue that caps leverage below the derived value is retried at the venue's number", async () => {
+describe("X4: the venue's own leverage cap is a REFUSAL, not a re-send", () => {
+  it("a venue that caps leverage below the derived value refuses — one send, the cap named", async () => {
     // KuCoin's cap is PER POSITION TIER: a $56 position can carry at
-    // most x20 even though the contract record advertises 75. Less
-    // leverage is SAFE (more margin, not more risk), so the path takes
-    // the venue's number and tries again rather than dying.
+    // most x20 even though the contract record advertises 75. The old
+    // path silently lowered the ticket's leverage and re-sent the
+    // entry; that is a different intent (different margin, different
+    // liquidation distance, different risk) the operator never
+    // approved. The run now ENDS at the refusal, and the message says
+    // what to do.
     const seen: number[] = [];
     let calls = 0;
     const call = async (name: string): Promise<unknown> => {
@@ -645,26 +648,22 @@ describe("the venue's own leverage cap is a LOWER bound, not a failure", () => {
       if (name === "read_risk_limits") return { risk_limits: { kill_switch_enabled: false } };
       if (name === "execute_trade") {
         calls++;
-        if (calls === 1) {
-          seen.push(-1);
-          throw new Error("upstream: execute_trade order rejected: cex-proxy 400: KuCoin 300016: Leverage cannot exceed 20.");
-        }
-        return { orderId: "ord-lev" };
+        seen.push(1);
+        throw new Error("upstream: execute_trade order rejected: cex-proxy 400: KuCoin 300016: Leverage cannot exceed 20.");
       }
       if (name === "set_exits") return { ok: true };
       return null;
     };
     const r = await runLive(liveArgs(), { yes: true, json: false, pat: "pat", call: call as never, contractSpec: FAKE_SPEC });
-    assert.equal(r.status, "fired", `the venue cap should not end the attempt: ${r.reason}`);
-    assert.equal(calls, 2, "the entry was not retried at the venue's leverage");
-    // The ticket now carries the venue's number, and says so.
+    assert.equal(r.status, "failed", `a venue refusal is a failure: ${r.reason}`);
+    assert.equal(calls, 1, `the entry must NOT be retried at the venue's leverage (sent ${calls})`);
+    assert.match(r.reason, /caps this position at x20/i, r.reason);
+    // The ticket is not silently re-levered: it still carries what was asked.
     const lev = (r.ticket?.order as { leverage?: number })?.leverage;
-    assert.equal(lev, 20, `the ticket still carries the rejected leverage: ${lev}`);
-    const warn = (r.ticket?.sizing.warnings ?? []).join(" ");
-    assert.match(warn, /venue caps this position at x20/);
+    assert.notEqual(lev, 20, `the ticket was rewritten to the venue's number: ${lev}`);
   });
 
-  it("a venue error that is NOT a leverage cap is not retried", async () => {
+  it("a venue error that is NOT a leverage cap is not retried either", async () => {
     let calls = 0;
     const call = async (name: string): Promise<unknown> => {
       if (name === "read_live_datum") {
@@ -883,18 +882,18 @@ describe("a rate limit is named as a rate limit, not as a venue cap", () => {
   });
 });
 
-// ── A LEVERAGE RETRY IS A DIFFERENT INTENT, NOT A RETRY ───────────────
+// ── A LEVERAGE ADJUSTMENT IS A DIFFERENT INTENT, NOT A RETRY ──────────
 //
 // The idempotency key is derived from the intent so that a retry
-// dedupes instead of double-filling. But a venue that caps a position
-// at x20 instead of the derived x38 changes the margin committed, the
-// liquidation distance, and the risk — it is a DIFFERENT order.
+// dedupes instead of double-filling. A venue that caps a position at
+// x20 instead of the derived x38 would change the margin committed,
+// the liquidation distance and the risk — a DIFFERENT order — so the
+// key rule still distinguishes the two intents.
 //
-// Observed live: a candidate that passed every gate, had its leverage
-// reduced 38 -> 20 by the venue's position tier, and was then DEDUPED
-// by the server's arbiter because the retry carried the original key
-// (pair/side/amount/price were unchanged). The trade was lost with no
-// order placed.
+// X4 (VKS5-F3): the live path no longer ACTS on that difference. It
+// used to lower the ticket's leverage and re-send the entry with a new
+// key; the operator never approved that second intent, so the refusal
+// is now the end of the run (see the X4 describe above).
 
 describe("a leverage adjustment is a new intent, so it needs a new key", () => {
   const base = { pair: "AVAX/USDT", side: "sell" as const, amount: "6.1", price: "9.748" };
@@ -917,7 +916,7 @@ describe("a leverage adjustment is a new intent, so it needs a new key", () => {
     assert.notEqual(a, makeIdempotencyKey("sess", "turn", { ...base, price: "9.7", leverage: 20 }));
   });
 
-  it("the leverage-adjusted retry REACHES THE VENUE with a new key", async () => {
+  it("X4: a venue leverage-cap refusal mints NO second key and sends NO second entry", async () => {
     const keys: string[] = [];
     let calls = 0;
     const call = async (name: string, args?: unknown): Promise<unknown> => {
@@ -929,23 +928,15 @@ describe("a leverage adjustment is a new intent, so it needs a new key", () => {
       if (name === "execute_trade") {
         calls++;
         keys.push(String((args as { idempotency_key?: string } | undefined)?.idempotency_key ?? ""));
-        if (calls === 1) {
-          throw new Error("upstream: execute_trade order rejected: cex-proxy 400: KuCoin 300016: Leverage cannot exceed 20.");
-        }
-        return { orderId: "ord-lev-2" };
+        throw new Error("upstream: execute_trade order rejected: cex-proxy 400: KuCoin 300016: Leverage cannot exceed 20.");
       }
       if (name === "set_exits") return { ok: true };
       return null;
     };
     const r = await runLive(liveArgs(), { yes: true, json: false, pat: "pat", call: call as never, contractSpec: FAKE_SPEC });
-    assert.equal(r.status, "fired", `the venue cap should not end the attempt: ${r.reason}`);
-    assert.equal(calls, 2, "the entry was not retried at the venue's leverage");
-    assert.equal(keys.length, 2);
-    assert.notEqual(
-      keys[0],
-      keys[1],
-      `the retry must carry a NEW idempotency key, or the arbiter dedupes it and the trade is lost: ${keys[0]} vs ${keys[1]}`,
-    );
+    assert.equal(r.status, "failed", `the venue cap must end the attempt: ${r.reason}`);
+    assert.equal(calls, 1, "the entry was re-sent after the venue's leverage cap");
+    assert.equal(keys.length, 1, `a second key was minted for an automatic re-send: ${keys.join(", ")}`);
   });
 });
 
@@ -1019,5 +1010,65 @@ describe("the fee schedule matches the venue's actual fills", () => {
       Math.abs((drag ?? 0) - 0.0012 / stopFrac) < 1e-9,
       `the fee drag must be the real rate over the stop distance: ${drag} vs ${0.0012 / stopFrac}`,
     );
+  });
+});
+
+// ── X4 (VKS5-F3) — NO CLI PATH RE-SENDS AN ENTRY ON ITS OWN ──────────
+//
+// The live path used to answer a venue "leverage cannot exceed N"
+// refusal by silently lowering the ticket's leverage and RE-SENDING the
+// entry with a fresh idempotency key. That is a different intent the
+// operator never approved (different margin, different liquidation
+// distance, different risk), and the brief forbids any automatic
+// re-send of an entry. The refusal is now the end of the run: one
+// execute_trade call, and an honest message naming the venue's cap and
+// how to pass a lower leverage.
+
+describe("X4: a venue leverage-cap refusal is REFUSED, never re-sent", () => {
+  const capCall = (why: string) => {
+    let calls = 0;
+    const call = async (name: string): Promise<unknown> => {
+      if (name === "read_live_datum") {
+        return { venues: [{ ok: true, data: { accounts: { futures: [{ asset: "USDT", free: 57.46, total: 57.46 }] } } }] };
+      }
+      if (name === "list_open_orders") return [];
+      if (name === "read_risk_limits") return { risk_limits: { kill_switch_enabled: false } };
+      if (name === "execute_trade") {
+        calls++;
+        throw new Error(why);
+      }
+      if (name === "set_exits") return { ok: true };
+      return null;
+    };
+    return { call, sent: () => calls };
+  };
+
+  it("the entry is sent exactly ONCE, and the refusal names the cap and how to pass a lower leverage", async () => {
+    const { call, sent } = capCall("upstream: execute_trade order rejected: cex-proxy 400: KuCoin 300016: Leverage cannot exceed 20.");
+    const r = await runLive(liveArgs(), { yes: true, json: false, pat: "pat", call: call as never, contractSpec: FAKE_SPEC });
+    assert.equal(sent(), 1, `the entry must be sent exactly once — it was sent ${sent()} times`);
+    assert.equal(r.status, "failed", `a venue refusal is a failure: ${r.reason}`);
+    assert.match(r.reason, /caps this position at x20/i, `the venue's cap must be named: ${r.reason}`);
+    assert.match(r.reason, /lower leverage|--leverage|at or below x20/i, `the fix must be stated: ${r.reason}`);
+    assert.match(r.reason, /nothing was re-sent|NO order was placed/i, `the refusal must say nothing was sent: ${r.reason}`);
+    // The ticket is NOT silently re-levered: it still carries what was asked.
+    const lev = (r.ticket?.order as { leverage?: number })?.leverage;
+    assert.notEqual(lev, 20, `the ticket must not have been rewritten to the venue's number: ${lev}`);
+  });
+
+  it("no failure kind makes the CLI re-send an entry on its own", async () => {
+    const failures = [
+      "upstream: execute_trade order rejected: cex-proxy 400: KuCoin 300016: Leverage cannot exceed 20.",
+      "leverage cannot exceed 5 for this position tier",
+      "outcome unknown: execute_trade — cex-proxy 499: timeout. The write may or may not have reached the venue: check open orders and positions before retrying. Nothing was retried here.",
+      "timeout after 25000ms (no response)",
+      "insufficient margin",
+      "rate_limited: Rate limit exceeded — try again in 60s",
+    ];
+    for (const why of failures) {
+      const { call, sent } = capCall(why);
+      const r = await runLive(liveArgs(), { yes: true, json: false, pat: "pat", call: call as never, contractSpec: FAKE_SPEC });
+      assert.equal(sent(), 1, `"${why}" must not re-send the entry (sent ${sent()} times, status ${r.status})`);
+    }
   });
 });
