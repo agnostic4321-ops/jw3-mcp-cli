@@ -71,6 +71,20 @@ describe("alert catalogue", () => {
     assert.ok(a.detail.includes("kill switch"));
   });
 
+  it("X6: the kill-switch copy blocks NEW ENTRIES only — exits, cancels and TP/SL always pass (D4)", () => {
+    const engaged = evaluateAlerts([], [{ kind: "kill-switch", engaged: true }], T0);
+    const e = only(engaged.alerts);
+    assert.match(e.detail, /new entries/i, `the detail must say new entries: ${e.detail}`);
+    assert.match(e.detail, /exits, cancels and TP\/SL always pass/i, `the detail must say what still passes: ${e.detail}`);
+    assert.doesNotMatch(e.detail, /entry and exit is blocked/i, `the blocked-everything copy must be gone: ${e.detail}`);
+
+    const released = evaluateAlerts(engaged.state.keys, [{ kind: "kill-switch", engaged: false }], T0 + 60_000);
+    const r = only(released.alerts);
+    assert.match(r.detail, /new entries are allowed again/i, `the release copy must name new entries: ${r.detail}`);
+    assert.match(r.detail, /exits, cancels and TP\/SL always pass/i, `the release copy must say what always passed: ${r.detail}`);
+    assert.doesNotMatch(r.detail, /entries and exits are allowed again/i, `the old copy must be gone: ${r.detail}`);
+  });
+
   it("alerts on a circuit breaker trip with its reason", () => {
     const d = evaluateAlerts([], [{ kind: "circuit-breaker", tripped: true, reason: "3 consecutive losses" }], T0);
     const a = only(d.alerts);
