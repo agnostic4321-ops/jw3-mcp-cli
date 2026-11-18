@@ -383,7 +383,7 @@ export const TOOLS = [
     name: "reserve_sweep",
     title: "Sweep KuCoin futures reserve to trade",
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    description: "KuCoin reserve sweep (real money on live fire): keeps `keep` units of `currency` in the futures wallet and moves the excess futures -> main -> trade in two legs carrying the same amount. Dry-run by default (plan only, zero bytes to the venue, no YOLO gate). Live fire (dryRun:false) needs the trade:execute scope AND user YOLO eligibility (kill switch off, autonomy != propose_only) — a sweep moves funds, so it mirrors transferReserve and stays gated while exits and cancels never are. KuCoin only.",
+    description: "KuCoin reserve sweep (real money on live fire): keeps `keep` units of `currency` in the futures wallet and moves the excess futures -> main -> trade in two legs carrying the same amount. Dry-run by default (plan only, zero bytes to the venue, no YOLO gate). Live fire (dryRun:false) needs the trade:execute scope AND user YOLO eligibility (kill switch off, autonomy != propose_only) — a sweep moves funds, so it mirrors transferReserve and stays gated while exits and cancels never are. A 2xx is not a completed sweep: each leg's answer is read, leg 1 failing stops before leg 2, a partial sweep says where the funds are, and nothing is ever retried. KuCoin only.",
     inputSchema: { type: "object", properties: {
       exchange: { type: "string", description: "CEX slug — kucoin only (resolved to an active connection; connectionId wins when both are given)" },
       connectionId: { type: "string", description: "CEX connection id (see list_connections). Takes precedence over exchange." },

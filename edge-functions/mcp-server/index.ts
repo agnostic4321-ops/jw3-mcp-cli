@@ -94,6 +94,8 @@ import {
 import { buildWalletReads } from "./onchain-reads.ts";
 import { parseCloseSizeArg } from "./close-size.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
+// B4e-F4/F5, VKS15-F5: the ONE place a write's isError decision is made.
+import { answerWrite, answerWriteThrow, payloadFailure } from "./write-outcome.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
@@ -1097,12 +1099,33 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           } catch (e) {
             return toolError(body.id, `validation: close_position: ${(e as Error).message}`);
           }
-          const out = await callEdge(supaUrl, authHeader, "cex-proxy", {
-            action: "closePosition", connectionId: target.connectionId,
-            symbol: typeof args.pair === "string" ? args.pair : "",
-            category: "linear", side, ...(closeSize !== null ? { size: closeSize } : {}),
-          }, 45000, hop);
-          const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
+          let out: unknown;
+          try {
+            out = await callEdge(supaUrl, authHeader, "cex-proxy", {
+              action: "closePosition", connectionId: target.connectionId,
+              symbol: typeof args.pair === "string" ? args.pair : "",
+              category: "linear", side, ...(closeSize !== null ? { size: closeSize } : {}),
+            }, 45000, hop);
+          } catch (e) {
+            logServer(corr, "close_position rejected:", e instanceof Error ? e.message : e);
+            // The outcome is unknown, so the audit trail records that — never
+            // `executed`, never `failed` (the close may be live at the venue).
+            try {
+              await admin.from("agent_action_log").insert({
+                user_id: userId, action_type: "trade_cex", status: "unknown",
+                params: { mcp_close: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } },
+                result: { outcome: "unknown", error: e instanceof Error ? e.message : String(e) },
+                decided_via: "mcp-yolo",
+              });
+            } catch { /* the honest answer must not depend on the audit row */ }
+            return answerWriteThrow(body.id, "close_position", e, corr);
+          }
+          // B4e-F5 / VKS15-F5: the PAYLOAD decides, never the status. A 200
+          // `{error}` envelope and a Bitget `{ok:false, reason:"close_shortfall"}`
+          // report are both failures — the venue accepted an order it did not
+          // fill as asked, and the caller must not read that as a close.
+          const failure = payloadFailure(out);
+          const execStatus = failure === null ? "executed" : "failed";
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
             params: { mcp_close: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } }, result: out, decided_via: "mcp-yolo",
@@ -1113,7 +1136,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           // diary close row keeps setup_id null and carries the outcome
           // unknown marker the backfill reads. Best-effort; execution is
           // already recorded.
-          if (execStatus === "executed") {
+          if (failure === null) {
             try {
               const pairStr = typeof args.pair === "string" ? args.pair : "";
               const now = new Date().toISOString();
@@ -1128,7 +1151,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
               });
             } catch { /* trail is best-effort; execution already recorded */ }
           }
-          return toolOk(body.id, out);
+          return answerWrite(body.id, "close_position", out);
         }
         if (name === "set_exits") {
           // EXIT intent (D4). A stop / target is an exit leg, and the callee now
@@ -1167,27 +1190,45 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           if (market === "spot" && !(qty > 0)) {
             return toolError(body.id, "validation: set_exits on spot needs quantity > 0 in base units (the venue reports no spot position to size against)");
           }
-          const out = await callEdge(supaUrl, authHeader, "cex-proxy", {
-            action: "updatePositionExits", connectionId: target.connectionId,
-            symbol: typeof args.pair === "string" ? args.pair : "",
-            category: market === "spot" ? "spot" : "linear",
-            ...(sl > 0 ? { slPrice: sl } : {}), ...(tp > 0 ? { tpPrice: tp } : {}),
-            // The price the legs were DERIVED FROM. The server rebases
-            // them onto the position's actual entry, so a fill that came
-            // in better than the reference cannot leave the take-profit
-            // on the wrong side of the entry — where its trigger is
-            // already satisfied and it closes the position for a fee.
-            ...(typeof args.referencePrice === "number" && args.referencePrice > 0
-              ? { referencePrice: args.referencePrice }
-              : {}),
-            ...(market === "spot" ? { quantity: qty } : {}),
-          }, 45000, hop);
-          const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
+          let out: unknown;
+          try {
+            out = await callEdge(supaUrl, authHeader, "cex-proxy", {
+              action: "updatePositionExits", connectionId: target.connectionId,
+              symbol: typeof args.pair === "string" ? args.pair : "",
+              category: market === "spot" ? "spot" : "linear",
+              ...(sl > 0 ? { slPrice: sl } : {}), ...(tp > 0 ? { tpPrice: tp } : {}),
+              // The price the legs were DERIVED FROM. The server rebases
+              // them onto the position's actual entry, so a fill that came
+              // in better than the reference cannot leave the take-profit
+              // on the wrong side of the entry — where its trigger is
+              // already satisfied and it closes the position for a fee.
+              ...(typeof args.referencePrice === "number" && args.referencePrice > 0
+                ? { referencePrice: args.referencePrice }
+                : {}),
+              ...(market === "spot" ? { quantity: qty } : {}),
+            }, 45000, hop);
+          } catch (e) {
+            logServer(corr, "set_exits rejected:", e instanceof Error ? e.message : e);
+            // Unknown outcome: the legs may be armed. Record the uncertainty.
+            try {
+              await admin.from("agent_action_log").insert({
+                user_id: userId, action_type: "trade_cex", status: "unknown",
+                params: { mcp_exits: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } },
+                result: { outcome: "unknown", error: e instanceof Error ? e.message : String(e) },
+                decided_via: "mcp-yolo",
+              });
+            } catch { /* the honest answer must not depend on the audit row */ }
+            return answerWriteThrow(body.id, "set_exits", e, corr);
+          }
+          // B4e-F5: the payload decides (an armed leg the venue refused is not
+          // an armed stop).
+          const failure = payloadFailure(out);
+          const execStatus = failure === null ? "executed" : "failed";
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
             params: { mcp_exits: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } }, result: out, decided_via: "mcp-yolo",
           });
-          return toolOk(body.id, out);
+          return answerWrite(body.id, "set_exits", out);
         }
         if (name === "read_risk_limits") {
           // Shared reader (same superset columns as agent-chat).
@@ -1693,17 +1734,34 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           }
           const target = await resolveOrderTarget(admin as unknown as ConnectionAdmin, userId, { exchange: args.exchange, connectionId: args.connectionId });
           if (!target.ok) return toolError(body.id, `not_found: order target failed: ${target.error}`);
-          const out = await callEdge(supaUrl, authHeader, "cex-proxy", {
-            action: "cancelOrder", connectionId: target.connectionId, orderId,
-            ...(typeof args.pair === "string" && args.pair ? { symbol: args.pair } : {}),
-            ...(typeof args.market === "string" && args.market ? { category: args.market === "futures" ? "linear" : "spot" } : {}),
-          }, 30000, hop);
-          const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
+          let out: unknown;
+          try {
+            out = await callEdge(supaUrl, authHeader, "cex-proxy", {
+              action: "cancelOrder", connectionId: target.connectionId, orderId,
+              ...(typeof args.pair === "string" && args.pair ? { symbol: args.pair } : {}),
+              ...(typeof args.market === "string" && args.market ? { category: args.market === "futures" ? "linear" : "spot" } : {}),
+            }, 30000, hop);
+          } catch (e) {
+            logServer(corr, "cancel_order rejected:", e instanceof Error ? e.message : e);
+            // Unknown outcome: the cancel may have reached the venue.
+            try {
+              await admin.from("agent_action_log").insert({
+                user_id: userId, action_type: "trade_cex", status: "unknown",
+                params: { mcp_cancel: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } },
+                result: { outcome: "unknown", error: e instanceof Error ? e.message : String(e) },
+                decided_via: "mcp-yolo",
+              });
+            } catch { /* the honest answer must not depend on the audit row */ }
+            return answerWriteThrow(body.id, "cancel_order", e, corr);
+          }
+          // B4e-F5: a cancel the venue refused is not a cancel.
+          const failure = payloadFailure(out);
+          const execStatus = failure === null ? "executed" : "failed";
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
             params: { mcp_cancel: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } }, result: out, decided_via: "mcp-yolo",
           });
-          return toolOk(body.id, out);
+          return answerWrite(body.id, "cancel_order", out);
         }
         if (name === "reserve_sweep") {
           // Dry-run previews plan with zero venue writes (no YOLO gate —

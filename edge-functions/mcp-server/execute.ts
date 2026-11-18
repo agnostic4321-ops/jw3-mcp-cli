@@ -15,7 +15,6 @@ import {
   logServer,
   newCorrelationId,
   normalizeIdempotencyKey,
-  upstreamErrorText,
   validateActor,
   validateAgentId,
   validateClientOid,
@@ -30,6 +29,8 @@ import {
   type ToolCtx,
 } from "./tools.ts";
 import { claimExecuteIdempotency, isDedupedFill } from "../_shared/execute-guard.ts";
+// B4e-F5 / S4a-5: one vocabulary for what a write's answer means.
+import { answerWrite, answerWriteThrow, classifyWriteThrow, payloadFailure } from "./write-outcome.ts";
 import { recordExecutionTrail } from "./proposal-store.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
 
@@ -408,13 +409,33 @@ export async function handleExecuteTrade(
     }, 45000, hop);
   } catch (e) {
     logServer(corr, "execute_trade order rejected:", e instanceof Error ? e.message : e);
-    return toolError(id, upstreamErrorText(corr));
+    // S4a-5: a 499 / transport failure is an UNKNOWN outcome — the order may
+    // have reached the venue. A 4xx refusal keeps its own message.
+    const verdict = classifyWriteThrow(e);
+    try {
+      await admin.from("agent_action_log").insert({
+        user_id: userId, action_type: "trade_cex",
+        status: verdict.kind === "unknown" ? "unknown" : "failed",
+        params: {
+          mcp_execute: true, ticket: args,
+          resolved: { connectionId: target.connectionId, exchange: target.exchange },
+          ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+        },
+        result: { outcome: verdict.kind, status: verdict.status, error: e instanceof Error ? e.message : String(e) },
+        decided_via: "mcp-yolo",
+      });
+    } catch { /* the honest answer must not depend on the audit row */ }
+    return answerWriteThrow(id, "execute_trade", e, corr);
   }
+  // B4e-F5: the payload decides. A 200 `{error}` envelope (or an ok:false) is
+  // not a fill — the LOG below already says failed, and the MCP result must
+  // agree instead of answering toolOk with a failure body.
+  const failure = payloadFailure(out);
   // A venue-level deduped stub is NOT a fill (app doctrine, `isDedupedFill`):
   // cex-proxy's UNIQUE claim already dispatched this intent. Logging it as
   // `executed` and trailing it would show a phantom fill in the Diary, so
   // answer `deduped` and write nothing — the winner's own row is the record.
-  if (isDedupedFill(out)) {
+  if (failure === null && isDedupedFill(out)) {
     return toolOk(id, {
       deduped: true,
       idempotency_key: idempotencyKey ?? null,
@@ -450,9 +471,10 @@ export async function handleExecuteTrade(
       }
     }
   }
-  // callEdge throws on HTTP non-OK, so reaching here means the venue
-  // accepted the order — but still honor an in-payload error flag.
-  const execStatus = (out as { error?: unknown }).error == null ? "executed" : "failed";
+  // callEdge throws on HTTP non-OK, so reaching here means an answer arrived —
+  // but an in-payload error flag / ok:false still means the order is NOT a
+  // confirmed fill, so the log and the MCP result both say failed.
+  const execStatus = failure === null ? "executed" : "failed";
   const actionRes = await (admin.from("agent_action_log").insert({
     user_id: userId, action_type: "trade_cex", status: execStatus,
     params: {
@@ -485,7 +507,10 @@ export async function handleExecuteTrade(
     },
   });
   // Fee estimate + min-move (+ risk sizing when used) ride the
-  // result — the agent sees what the trade costs without a re-read.
+  // result — the agent sees what the trade costs without a re-read. A failure
+  // payload is answered as an MCP error first (B4e-F5): the money-moving
+  // caller must never read a 200 error body as a fill.
+  if (failure !== null) return answerWrite(id, "execute_trade", out);
   return toolOk(id, {
     ...(typeof out === "object" && out !== null ? out as Record<string, unknown> : { result: out }),
     ...(feeEconomics != null ? { feeEconomics } : {}),

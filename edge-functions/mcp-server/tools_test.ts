@@ -976,6 +976,11 @@ Deno.test("mcp descriptions: D4 — closes and cancels are never kill-switch gat
   const sweep = byName("reserve_sweep").description;
   assert.match(sweep, /kill switch off, autonomy != propose_only/i, "reserve_sweep stays gated");
   assert.match(sweep, /mirrors? transferReserve/i, "reserve_sweep must say it mirrors transferReserve");
+  // B4e-F4: the text now states the two-leg honesty rule, so an agent reading
+  // the tool knows a partial sweep is possible and is never retried.
+  assert.match(sweep, /2xx is not a completed sweep/i, "reserve_sweep must say a 2xx is not a completed sweep");
+  assert.match(sweep, /leg 1 failing stops before leg 2/i, "reserve_sweep must say leg 1 stops leg 2");
+  assert.match(sweep, /nothing is ever retried/i, "reserve_sweep must say nothing is retried");
 });
 
 Deno.test("mcp descriptions: set_exits carries the D4 exit promise (and keeps the venue caveats)", () => {

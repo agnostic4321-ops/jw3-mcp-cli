@@ -294,15 +294,18 @@ Deno.test("hop: EVERY callEdge invocation in EVERY non-test module passes the ho
       calls.push({ file, call });
     }
   }
-  // 23 invocations on ec742fb + this fix: index.ts 11, daily-prep.ts 5,
-  // execute.ts 4, reserve.ts 3. A NEW call site (hopped or not) changes this
-  // count, so the developer must come here and say so deliberately.
+  // 22 invocations on this head: index.ts 11, daily-prep.ts 5, execute.ts 4,
+  // reserve.ts 2. A NEW call site (hopped or not) changes this count, so the
+  // developer must come here and say so deliberately. S4a-2 took reserve.ts
+  // from 3 to 2: the two transfer legs now share ONE `sendLeg` helper, which
+  // is what lets leg 1's failure stop before leg 2 — the count moved DOWN by
+  // design, not by a site losing its hop.
   assert.deepEqual(
     perFile,
-    { "index.ts": 11, "daily-prep.ts": 5, "execute.ts": 4, "reserve.ts": 3 },
+    { "index.ts": 11, "daily-prep.ts": 5, "execute.ts": 4, "reserve.ts": 2 },
     `callEdge sites moved: ${JSON.stringify(perFile)} — update this pin deliberately if a new tool is intended`,
   );
-  assert.equal(calls.length, 23, `expected exactly 23 callEdge invocations, found ${calls.length}`);
+  assert.equal(calls.length, 22, `expected exactly 22 callEdge invocations, found ${calls.length}`);
   for (const { file, call } of calls) {
     assert.match(
       call,
