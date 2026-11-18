@@ -77,20 +77,33 @@ export function payloadFailure(payload: unknown): PayloadFailure | null {
   return null;
 }
 
-/** The audit-log status a write payload earns: executed only with no failure marker. */
-export function writeLogStatus(payload: unknown): "executed" | "failed" {
-  return payloadFailure(payload) === null ? "executed" : "failed";
+/**
+ * The audit-log status a write payload earns: `executed` only with no failure
+ * marker. A payload failure is the table's UNKNOWN class (X2 / VKS5-F2: a 2xx
+ * error envelope, `fallback:true` or `ok:false` cannot prove the venue did
+ * nothing), so it is audited `unknown` — never `executed`, never `failed`.
+ */
+export function writeLogStatus(payload: unknown): "executed" | "unknown" {
+  return payloadFailure(payload) === null ? "executed" : "unknown";
 }
 
 /**
  * The one place a write's MCP result is decided. A failure payload becomes an
- * isError result that still carries the payload (the venue's own words), so the
- * caller sees why without reading a success.
+ * isError result that still carries the payload (the venue's own words), and
+ * it answers with the table's UNKNOWN wording: the write may or may not have
+ * reached the venue, so the caller is sent to orders + positions before
+ * retrying — never told it "failed" or that nothing filled.
  */
 export function answerWrite(id: unknown, tool: string, payload: unknown): Response {
   const failure = payloadFailure(payload);
   if (failure === null) return toolOk(id, payload);
-  return toolError(id, `failed: ${tool} — ${failure.message}`, payload);
+  return toolError(
+    id,
+    `outcome unknown: ${tool} — ${failure.message}. ` +
+      `The write may or may not have reached the venue: check open orders and positions before retrying. ` +
+      `Nothing was retried here.`,
+    payload,
+  );
 }
 
 export type WriteThrow =

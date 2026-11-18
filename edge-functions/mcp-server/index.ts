@@ -95,7 +95,7 @@ import { buildWalletReads } from "./onchain-reads.ts";
 import { parseCloseSizeArg } from "./close-size.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
 // B4e-F4/F5, VKS15-F5: the ONE place a write's isError decision is made.
-import { answerWrite, answerWriteThrow, payloadFailure } from "./write-outcome.ts";
+import { answerWrite, answerWriteThrow, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
@@ -1124,8 +1124,11 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           // `{error}` envelope and a Bitget `{ok:false, reason:"close_shortfall"}`
           // report are both failures — the venue accepted an order it did not
           // fill as asked, and the caller must not read that as a close.
+          // X2 (VKS5-F2): a payload failure is the table's UNKNOWN class — the
+          // write may or may not have reached the venue — so the audit says
+          // `unknown`, never `executed`, never `failed`.
           const failure = payloadFailure(out);
-          const execStatus = failure === null ? "executed" : "failed";
+          const execStatus = writeLogStatus(out);
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
             params: { mcp_close: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } }, result: out, decided_via: "mcp-yolo",
@@ -1221,9 +1224,8 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             return answerWriteThrow(body.id, "set_exits", e, corr);
           }
           // B4e-F5: the payload decides (an armed leg the venue refused is not
-          // an armed stop).
-          const failure = payloadFailure(out);
-          const execStatus = failure === null ? "executed" : "failed";
+          // an armed stop). X2: a payload failure is the UNKNOWN class.
+          const execStatus = writeLogStatus(out);
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
             params: { mcp_exits: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } }, result: out, decided_via: "mcp-yolo",
@@ -1755,8 +1757,8 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             return answerWriteThrow(body.id, "cancel_order", e, corr);
           }
           // B4e-F5: a cancel the venue refused is not a cancel.
-          const failure = payloadFailure(out);
-          const execStatus = failure === null ? "executed" : "failed";
+          // X2: a payload failure is the UNKNOWN class.
+          const execStatus = writeLogStatus(out);
           await admin.from("agent_action_log").insert({
             user_id: userId, action_type: "trade_cex", status: execStatus,
             params: { mcp_cancel: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } }, result: out, decided_via: "mcp-yolo",

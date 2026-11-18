@@ -137,12 +137,15 @@ export async function handleReserveSweep(
   const firstFailure = payloadFailure(first);
   if (firstFailure !== null) {
     logServer(corr, "reserve_sweep leg futures-to-main answered a failure (second leg NOT sent):", firstFailure.message);
-    await audit("failed", { legs, sentLegs, completed: false });
+    // X2: a leg's payload failure is the table's UNKNOWN class — the transfer
+    // may or may not have reached the venue.
+    await audit("unknown", { legs, sentLegs, completed: false });
     return toolError(
       id,
-      `failed: reserve_sweep — leg futures-to-main did not complete: ${firstFailure.message}. ` +
-        `The second leg (main-to-trade) was NOT sent, and no funds are proven moved: ` +
-        `check the futures and main wallet balances before retrying. Nothing was retried here.`,
+      `outcome unknown: reserve_sweep — leg futures-to-main did not complete: ${firstFailure.message}. ` +
+        `The second leg (main-to-trade) was NOT sent. ` +
+        `The write may or may not have reached the venue: check the futures and main wallet balances before retrying. ` +
+        `Nothing was retried here.`,
       { legs, sentLegs },
     );
   }
@@ -155,11 +158,12 @@ export async function handleReserveSweep(
     const verdict = classifyWriteThrow(e);
     // A thrown leg 2: a definite 4xx refusal moved nothing further, so the
     // funds sit in MAIN. A 499/5xx may have reached the venue, so both
-    // wallets are possible and neither is claimed.
+    // wallets are possible and neither is claimed. X2: the audit status
+    // follows the same split — `failed` for a refusal, `unknown` otherwise.
     const where = verdict.kind === "unknown"
       ? "the KuCoin MAIN wallet unless that transfer reached the trade wallet"
       : "the KuCoin MAIN wallet";
-    await audit("failed", { legs, sentLegs, partial: true, where });
+    await audit(verdict.kind === "unknown" ? "unknown" : "failed", { legs, sentLegs, partial: true, where });
     const why = verdict.kind === "unknown"
       ? "did not answer (its transfer may or may not have reached the trade wallet)"
       : `was refused (cex-proxy ${verdict.status}: ${verdict.detail})`;
@@ -176,11 +180,13 @@ export async function handleReserveSweep(
   if (secondFailure !== null) {
     logServer(corr, "reserve_sweep leg main-to-trade answered a failure (partial sweep):", secondFailure.message);
     const where = "the KuCoin MAIN wallet unless that transfer reached the trade wallet";
-    await audit("failed", { legs, sentLegs, partial: true, where });
+    // X2: the failed leg's payload is the UNKNOWN class; the sweep stays partial.
+    await audit("unknown", { legs, sentLegs, partial: true, where });
     return toolError(
       id,
       `partial: reserve_sweep — leg futures-to-main moved ${plan.sweepAmount} ${currency} into the KuCoin MAIN wallet, ` +
-        `and leg main-to-trade did not complete: ${secondFailure.message}. The funds are in ${where}. ` +
+        `and leg main-to-trade did not complete: ${secondFailure.message}. Its outcome is unknown — ` +
+        `the transfer may or may not have reached the trade wallet. The funds are in ${where}. ` +
         `The sweep is NOT complete and was not retried: check the main and trade balances before acting.`,
       { legs, sentLegs },
     );

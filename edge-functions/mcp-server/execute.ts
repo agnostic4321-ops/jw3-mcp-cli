@@ -30,7 +30,7 @@ import {
 } from "./tools.ts";
 import { claimExecuteIdempotency, isDedupedFill } from "../_shared/execute-guard.ts";
 // B4e-F5 / S4a-5: one vocabulary for what a write's answer means.
-import { answerWrite, answerWriteThrow, classifyWriteThrow, payloadFailure } from "./write-outcome.ts";
+import { answerWrite, answerWriteThrow, classifyWriteThrow, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { recordExecutionTrail } from "./proposal-store.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
 
@@ -472,9 +472,10 @@ export async function handleExecuteTrade(
     }
   }
   // callEdge throws on HTTP non-OK, so reaching here means an answer arrived —
-  // but an in-payload error flag / ok:false still means the order is NOT a
-  // confirmed fill, so the log and the MCP result both say failed.
-  const execStatus = failure === null ? "executed" : "failed";
+  // but an in-payload error flag / ok:false / fallback:true still means the
+  // order is NOT a confirmed fill, so the log and the MCP result both say
+  // unknown (X2: the payload-failure class is the table's UNKNOWN class).
+  const execStatus = writeLogStatus(out);
   const actionRes = await (admin.from("agent_action_log").insert({
     user_id: userId, action_type: "trade_cex", status: execStatus,
     params: {

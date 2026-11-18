@@ -368,6 +368,55 @@ Deno.test("S4a-4 control: a real close still writes the Diary closed row", async
   assert.equal(cell.diary[0]!.status, "closed");
 });
 
+/* ── X2 (VKS5-F2) — a payload failure answers the table's UNKNOWN wording ── */
+
+const X2_ROWS: Array<{ tool: string; args: Record<string, unknown>; action: string; body: unknown; note: string }> = [
+  { tool: "execute_trade", args: EXEC_ARGS, action: "placeOrder", body: { error: "KuCoin: insufficient margin" }, note: "2xx error" },
+  { tool: "execute_trade", args: EXEC_ARGS, action: "placeOrder", body: { fallback: true }, note: "2xx fallback" },
+  { tool: "execute_trade", args: EXEC_ARGS, action: "placeOrder", body: { error: "", fallback: true }, note: "2xx empty-error fallback" },
+  { tool: "execute_trade", args: EXEC_ARGS, action: "placeOrder", body: { ok: false }, note: "2xx ok:false" },
+  { tool: "close_position", args: CLOSE_ARGS, action: "closePosition", body: SHORTFALL, note: "close_shortfall" },
+  { tool: "set_exits", args: EXITS_ARGS, action: "updatePositionExits", body: { error: "venue refused the stop" }, note: "2xx error" },
+  { tool: "cancel_order", args: CANCEL_ARGS, action: "cancelOrder", body: { ok: false }, note: "2xx ok:false" },
+];
+
+Deno.test("X2: a payload failure answers the outcome-unknown wording and is audited unknown", async () => {
+  for (const row of X2_ROWS) {
+    const cell = await callTool({ [row.action]: [{ body: row.body }] }, row.tool, row.args);
+    assert.equal(cell.isError, true, `${row.tool} (${row.note}): a payload failure is an error: ${cell.text}`);
+    assert.match(cell.text, /^outcome unknown: /, `${row.tool} (${row.note}): the text must LEAD with the unknown wording: ${cell.text}`);
+    assert.match(cell.text, /check open orders and positions before retrying/i, `${row.tool}: it must send the caller to orders + positions: ${cell.text}`);
+    assert.doesNotMatch(cell.text, /^failed:/, `${row.tool}: the definite-failure wording must be gone: ${cell.text}`);
+    assert.equal(cell.logs.length, 1, `${row.tool}: exactly one audit row`);
+    assert.equal(cell.logs[0]!.status, "unknown", `${row.tool}: the audit row must say unknown: ${JSON.stringify(cell.logs[0])}`);
+  }
+});
+
+Deno.test("X2: the venue's own sentence still rides the unknown wording", async () => {
+  const cell = await callTool({ closePosition: [{ body: SHORTFALL }] }, "close_position", CLOSE_ARGS);
+  assert.match(cell.text, /close_shortfall/, cell.text);
+  assert.match(cell.text, /venue ACCEPTED the long close/, cell.text);
+});
+
+Deno.test("X2: a reserve leg's payload failure is unknown — wording and audit", async () => {
+  const leg1 = await callTool({ transferReserve: [{ body: { error: "futures transfer-out rejected" } }] }, "reserve_sweep", SWEEP_ARGS);
+  assert.match(leg1.text, /^outcome unknown: /, leg1.text);
+  assert.match(leg1.text, /second leg/i, leg1.text);
+  assert.equal(leg1.logs[0]!.status, "unknown", `the failed leg 1 is unknown, not failed: ${JSON.stringify(leg1.logs[0])}`);
+  assert.deepEqual(sweepLegs(leg1), ["futures-to-main"], "leg 2 must not be sent");
+
+  const leg2 = await callTool({
+    transferReserve: [
+      { body: { dryRun: false, leg: "futures-to-main", currency: "USDT", amount: 90 } },
+      { body: { error: "inner transfer rejected" } },
+    ],
+  }, "reserve_sweep", SWEEP_ARGS);
+  assert.match(leg2.text, /^partial: /, leg2.text);
+  assert.match(leg2.text, /outcome is unknown|may or may not have reached the trade wallet/i, leg2.text);
+  assert.equal(leg2.logs[0]!.status, "unknown", `a partial sweep's failed leg is unknown: ${JSON.stringify(leg2.logs[0])}`);
+  assert.equal((leg2.logs[0]!.result as { partial?: unknown }).partial, true, "the audit row still marks the sweep partial");
+});
+
 /* ── S4a-5 — a transport/upstream throw on a write is an UNKNOWN outcome ── */
 
 const UNKNOWN_CELLS: Array<{ tool: string; args: Record<string, unknown>; action: string; answer: Answer }> = [
