@@ -417,6 +417,44 @@ Deno.test("X2: a reserve leg's payload failure is unknown — wording and audit"
   assert.equal((leg2.logs[0]!.result as { partial?: unknown }).partial, true, "the audit row still marks the sweep partial");
 });
 
+/* ── X3 (VKS5-F4) — a thrown DEFINITE refusal is audited failed ──────────── */
+
+const X3_ROWS: Array<{ tool: string; args: Record<string, unknown>; action: string }> = [
+  { tool: "close_position", args: CLOSE_ARGS, action: "closePosition" },
+  { tool: "set_exits", args: EXITS_ARGS, action: "updatePositionExits" },
+  { tool: "cancel_order", args: CANCEL_ARGS, action: "cancelOrder" },
+];
+
+Deno.test("X3: a thrown 4xx refusal on close/set_exits/cancel is audited failed, not unknown", async () => {
+  for (const row of X3_ROWS) {
+    for (const status of [400, 403, 409, 422, 429] as const) {
+      const cell = await callTool({ [row.action]: [{ status, body: { error: `refused ${status}` } }] }, row.tool, row.args);
+      assert.equal(cell.isError, true, `${row.tool} ${status}: a refusal is an error result`);
+      assert.match(cell.text, /^refused: /, `${row.tool} ${status}: the refusal keeps its own wording: ${cell.text}`);
+      assert.doesNotMatch(cell.text, /outcome unknown/i, `${row.tool} ${status}: a definite refusal is not unknown: ${cell.text}`);
+      assert.equal(cell.logs.length, 1, `${row.tool} ${status}: exactly one audit row`);
+      assert.equal(cell.logs[0]!.status, "failed", `${row.tool} ${status}: a definite refusal is a failed attempt: ${JSON.stringify(cell.logs[0])}`);
+    }
+  }
+});
+
+Deno.test("X3 control: a thrown 499/5xx/transport failure on close/set_exits/cancel stays audited unknown", async () => {
+  const answers: Answer[] = [
+    { status: 499, body: { error: "cex-proxy error: timeout" } },
+    { status: 503, body: { error: "service unavailable" } },
+    { reject: "network down" },
+  ];
+  for (const row of X3_ROWS) {
+    for (const answer of answers) {
+      const cell = await callTool({ [row.action]: [answer] }, row.tool, row.args);
+      assert.equal(cell.isError, true, `${row.tool}: an unknown outcome is an error result`);
+      assert.match(cell.text, /^outcome unknown: /, `${row.tool}: the unknown wording must lead: ${cell.text}`);
+      assert.equal(cell.logs.length, 1, `${row.tool}: exactly one audit row`);
+      assert.equal(cell.logs[0]!.status, "unknown", `${row.tool}: a lost answer is unknown: ${JSON.stringify(cell.logs[0])}`);
+    }
+  }
+});
+
 /* ── S4a-5 — a transport/upstream throw on a write is an UNKNOWN outcome ── */
 
 const UNKNOWN_CELLS: Array<{ tool: string; args: Record<string, unknown>; action: string; answer: Answer }> = [

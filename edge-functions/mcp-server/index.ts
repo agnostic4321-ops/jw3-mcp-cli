@@ -95,7 +95,7 @@ import { buildWalletReads } from "./onchain-reads.ts";
 import { parseCloseSizeArg } from "./close-size.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
 // B4e-F4/F5, VKS15-F5: the ONE place a write's isError decision is made.
-import { answerWrite, answerWriteThrow, payloadFailure, writeLogStatus } from "./write-outcome.ts";
+import { answerWrite, answerWriteThrow, classifyWriteThrow, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
@@ -1108,13 +1108,17 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             }, 45000, hop);
           } catch (e) {
             logServer(corr, "close_position rejected:", e instanceof Error ? e.message : e);
-            // The outcome is unknown, so the audit trail records that — never
-            // `executed`, never `failed` (the close may be live at the venue).
+            // X3 (VKS5-F4): the SAME split execute_trade and reserve_sweep use.
+            // A definite 4xx refusal below 499 proves nothing was dispatched —
+            // `failed`. Only a 499 / 5xx / transport failure is `unknown` (the
+            // close may be live at the venue). Never `executed`.
+            const verdict = classifyWriteThrow(e);
             try {
               await admin.from("agent_action_log").insert({
-                user_id: userId, action_type: "trade_cex", status: "unknown",
+                user_id: userId, action_type: "trade_cex",
+                status: verdict.kind === "unknown" ? "unknown" : "failed",
                 params: { mcp_close: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } },
-                result: { outcome: "unknown", error: e instanceof Error ? e.message : String(e) },
+                result: { outcome: verdict.kind, status: verdict.status, error: e instanceof Error ? e.message : String(e) },
                 decided_via: "mcp-yolo",
               });
             } catch { /* the honest answer must not depend on the audit row */ }
@@ -1212,12 +1216,15 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             }, 45000, hop);
           } catch (e) {
             logServer(corr, "set_exits rejected:", e instanceof Error ? e.message : e);
-            // Unknown outcome: the legs may be armed. Record the uncertainty.
+            // X3 (VKS5-F4): a definite 4xx refusal is `failed`; a 499 / 5xx /
+            // transport failure is `unknown` (the legs may be armed).
+            const verdict = classifyWriteThrow(e);
             try {
               await admin.from("agent_action_log").insert({
-                user_id: userId, action_type: "trade_cex", status: "unknown",
+                user_id: userId, action_type: "trade_cex",
+                status: verdict.kind === "unknown" ? "unknown" : "failed",
                 params: { mcp_exits: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } },
-                result: { outcome: "unknown", error: e instanceof Error ? e.message : String(e) },
+                result: { outcome: verdict.kind, status: verdict.status, error: e instanceof Error ? e.message : String(e) },
                 decided_via: "mcp-yolo",
               });
             } catch { /* the honest answer must not depend on the audit row */ }
@@ -1745,12 +1752,16 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             }, 30000, hop);
           } catch (e) {
             logServer(corr, "cancel_order rejected:", e instanceof Error ? e.message : e);
-            // Unknown outcome: the cancel may have reached the venue.
+            // X3 (VKS5-F4): a definite 4xx refusal is `failed`; a 499 / 5xx /
+            // transport failure is `unknown` (the cancel may have reached the
+            // venue).
+            const verdict = classifyWriteThrow(e);
             try {
               await admin.from("agent_action_log").insert({
-                user_id: userId, action_type: "trade_cex", status: "unknown",
+                user_id: userId, action_type: "trade_cex",
+                status: verdict.kind === "unknown" ? "unknown" : "failed",
                 params: { mcp_cancel: true, ticket: args, resolved: { connectionId: target.connectionId, exchange: target.exchange } },
-                result: { outcome: "unknown", error: e instanceof Error ? e.message : String(e) },
+                result: { outcome: verdict.kind, status: verdict.status, error: e instanceof Error ? e.message : String(e) },
                 decided_via: "mcp-yolo",
               });
             } catch { /* the honest answer must not depend on the audit row */ }
