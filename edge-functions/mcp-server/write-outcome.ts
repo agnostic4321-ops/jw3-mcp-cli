@@ -16,8 +16,8 @@
 // generic "dependency failed" (or an uncaught 500).
 //
 // The rule here:
-//   * a payload carrying a non-empty `error` or `ok:false` is a FAILURE
-//     (`answerWrite` answers isError, never toolOk);
+//   * a payload carrying a non-empty `error`, `ok:false` or `fallback:true` is
+//     a FAILURE (`answerWrite` answers isError, never toolOk);
 //   * a thrown transport/upstream failure (499, 5xx, rejected fetch) is an
 //     UNKNOWN OUTCOME — the caller is sent to orders + positions, never told
 //     the order failed or that nothing filled;
@@ -49,10 +49,14 @@ export function bounded(value: string, max = 600): string {
 /**
  * The failure marker in a write payload, or null when it carries none.
  *
- * Non-empty `error` (string, or an object with a non-empty `message`) and
- * `ok:false` are failures. An EMPTY or null `error` is not (a venue that
- * echoes `error:""` succeeded), and a payload that is not an object is not
- * claimed either way — the caller keeps whatever the tool would have said.
+ * Non-empty `error` (string, or an object with a non-empty `message`),
+ * `ok:false` and `fallback:true` are failures (X1 / VKS5-F1: a 2xx whose
+ * ONLY marker is `fallback:true` is cex-proxy's soft-fail envelope, and the
+ * shared server rule — `_shared/cex-write-outcome.ts`, B4f — classes it as a
+ * failure; the MCP must not read it as a fill). An EMPTY or null `error` is
+ * not (a venue that echoes `error:""` succeeded), and a payload that is not
+ * an object is not claimed either way — the caller keeps whatever the tool
+ * would have said.
  */
 export function payloadFailure(payload: unknown): PayloadFailure | null {
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
@@ -64,6 +68,10 @@ export function payloadFailure(payload: unknown): PayloadFailure | null {
   if (error !== null) return { code, message: withCode(bounded(error)) };
   if (p.ok === false) {
     const detail = nonEmptyString(p.message) ?? code ?? "the server answered ok:false without a reason";
+    return { code, message: withCode(bounded(detail)) };
+  }
+  if (p.fallback === true) {
+    const detail = nonEmptyString(p.message) ?? code ?? "the server answered fallback:true without a reason";
     return { code, message: withCode(bounded(detail)) };
   }
   return null;

@@ -234,6 +234,41 @@ Deno.test("S4a-3 control: a real answer stays a success result (no over-triggeri
   }
 });
 
+/* ── X1 (VKS5-F1) — `fallback:true` on a 2xx is a FAILURE marker ─────────── */
+
+Deno.test("X1: a 2xx whose only failure marker is fallback:true is an MCP error, never toolOk", async () => {
+  for (const row of PAYLOAD_FAILURES) {
+    const action = Object.keys(row.script)[0]!;
+    const cell = await callTool({ [action]: [{ body: { fallback: true } }] }, row.tool, row.args);
+    assert.equal(cell.isError, true, `${row.tool}: fallback:true must be isError — text: ${cell.text}`);
+    assert.notEqual(cell.status, 500, `${row.tool}: a fallback body must not be an uncaught 500`);
+  }
+});
+
+Deno.test("X1: a fallback-marked payload is never audited executed", async () => {
+  for (const row of PAYLOAD_FAILURES) {
+    const action = Object.keys(row.script)[0]!;
+    const cell = await callTool({ [action]: [{ body: { error: "", fallback: true } }] }, row.tool, row.args);
+    assert.equal(cell.isError, true, `${row.tool}: {error:"", fallback:true} must be isError — text: ${cell.text}`);
+    assert.equal(cell.logs.length, 1, `${row.tool}: exactly one audit row`);
+    assert.notEqual(cell.logs[0]!.status, "executed", `${row.tool}: a fallback payload must not log executed`);
+  }
+});
+
+Deno.test("X1: a fallback-marked close writes NO Diary closed row", async () => {
+  const cell = await callTool({ closePosition: [{ body: { fallback: true } }] }, "close_position", CLOSE_ARGS);
+  assert.equal(cell.isError, true, `a fallback-marked close must be an error: ${cell.text}`);
+  assert.equal(cell.diary.length, 0, `a close that did not complete must not write a Diary row: ${JSON.stringify(cell.diary)}`);
+});
+
+Deno.test("X1: a fallback-marked leg 1 stops the sweep before leg 2 and writes no sweeps row", async () => {
+  const cell = await callTool({ transferReserve: [{ body: { fallback: true } }] }, "reserve_sweep", SWEEP_ARGS);
+  assert.equal(cell.isError, true, `a fallback-marked leg 1 must be an error: ${cell.text}`);
+  assert.deepEqual(sweepLegs(cell), ["futures-to-main"], `leg 2 must not be sent: ${JSON.stringify(sweepLegs(cell))}`);
+  assert.equal(cell.sweeps.length, 0, "a sweep that did not complete must not write a sweeps row");
+  assert.notEqual(cell.logs[0]?.status, "executed", `the audit row must not say executed: ${JSON.stringify(cell.logs[0])}`);
+});
+
 /* ── S4a-2 — reserve_sweep reads BOTH legs ─────────────────────────────── */
 
 Deno.test("S4a-2: leg 1 failing sends NO second leg, writes no sweep and never logs executed", async () => {
