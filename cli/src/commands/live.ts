@@ -704,6 +704,21 @@ async function sendOrder(d: OrderDecision, opts: DecisionOpts): Promise<unknown>
 const isOrderDecision = (x: LiveArgs | OrderDecision): x is OrderDecision =>
   (x as { kind?: unknown }).kind === "order";
 
+/**
+ * X5 (VKS5-F5): TRUE when an entry send failed with an UNKNOWN outcome —
+ * the order may or may not have reached the venue.
+ *
+ * The MCP says so in its own words ("outcome unknown: … check open orders
+ * and positions before retrying"). A transport failure with NO answer at
+ * all (a timeout, a dropped connection) is the same class: the request may
+ * have been dispatched and the answer lost. A DEFINITE refusal — a
+ * validation error, a throttle, a credential rejection — is not.
+ */
+export function unknownEntryOutcome(why: string): boolean {
+  if (/outcome unknown/i.test(why)) return true;
+  return /timeout|timed out|no response|abort|fetch failed|network|ECONN|socket/i.test(why);
+}
+
 /* ------------------------------------------------------------------ */
 /* The live path                                                       */
 /* ------------------------------------------------------------------ */
@@ -726,7 +741,7 @@ export type LiveArgs = {
 };
 
 export type LiveResult = {
-  status: "no-trade" | "preview" | "fired" | "failed";
+  status: "no-trade" | "preview" | "fired" | "failed" | "unknown";
   reason: string;
   ticket: LiveTicket | null;
   preflight: LivePreflight | null;
@@ -1120,6 +1135,20 @@ async function runCandidate(a: LiveArgs, opts: LiveOpts): Promise<LiveResult> {
     // A throttle is a refusal BEFORE dispatch: nothing was placed
     // and the trade can be retried once the window passes. It is
     // not a venue fault, and it must not be recorded as one.
+    //
+    // X5 (VKS5-F5): an UNKNOWN outcome is not a failure — the order may
+    // be live — so the label says `unknown` and the reason keeps the
+    // honest sentence (the MCP's own, or the lost-answer equivalent).
+    if (unknownEntryOutcome(why)) {
+      return {
+        status: "unknown",
+        reason: /outcome unknown/i.test(why)
+          ? `entry ${why}`
+          : `entry outcome unknown — the request did not complete (${why}). Check open orders and positions before retrying. Nothing was retried here.`,
+        ticket,
+        preflight: pre,
+      };
+    }
     const throttled = /rate[_ ]?limit|too many requests/i.test(why);
     return {
       status: "failed",

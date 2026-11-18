@@ -338,6 +338,9 @@ export async function cmdLive(a: LiveCmdArgs, deps: LiveCmdDeps): Promise<LiveRe
   if (a.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
+    // X5 (VKS5-F5): the label is the result's OWN status — `unknown` for an
+    // unproven entry outcome (the order may be live at the venue), never
+    // `failed`. The reason text carries the MCP's own sentence.
     console.log(`live ${a.pair} ${side} — ${result.status}: ${result.reason}`);
     if (result.ticket) {
       const t = result.ticket;

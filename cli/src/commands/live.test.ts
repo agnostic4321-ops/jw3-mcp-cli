@@ -1013,6 +1013,48 @@ describe("the fee schedule matches the venue's actual fills", () => {
   });
 });
 
+// ── X5 (VKS5-F5) — AN UNKNOWN ENTRY OUTCOME IS LABELLED `unknown` ─────
+//
+// The MCP answers an unproven write with "outcome unknown: … check open
+// orders and positions before retrying", and the CLI used to print it
+// under the status label `failed` — a definite-failure word over an
+// outcome that may be a live order. The label now says `unknown`.
+
+describe("X5: an unknown entry outcome is labelled 'unknown', not 'failed'", () => {
+  const entryThrows = (why: string) => async (name: string): Promise<unknown> => {
+    if (name === "read_live_datum") {
+      return { venues: [{ ok: true, data: { accounts: { futures: [{ asset: "USDT", free: 57.46, total: 57.46 }] } } }] };
+    }
+    if (name === "list_open_orders") return [];
+    if (name === "read_risk_limits") return { risk_limits: { kill_switch_enabled: false } };
+    if (name === "execute_trade") throw new Error(why);
+    if (name === "set_exits") return { ok: true };
+    return null;
+  };
+
+  it("the MCP's outcome-unknown text yields status unknown with the honest reason", async () => {
+    const why = "outcome unknown: execute_trade — cex-proxy 499: timeout. The write may or may not have reached the venue: check open orders and positions before retrying. Nothing was retried here.";
+    const r = await runLive(liveArgs(), { yes: true, json: false, pat: "pat", call: entryThrows(why) as never, contractSpec: FAKE_SPEC });
+    assert.equal(r.status, "unknown", `an unknown outcome must not be labelled ${r.status}: ${r.reason}`);
+    assert.match(r.reason, /outcome unknown/i, r.reason);
+    assert.match(r.reason, /check open orders and positions before retrying/i, r.reason);
+    assert.doesNotMatch(r.reason, /entry failed/i, `the definite-failure wording must be gone: ${r.reason}`);
+    assert.notEqual(r.retryable, true, "an unknown outcome is not a retryable refusal");
+  });
+
+  it("a transport timeout with no answer at all is also unknown", async () => {
+    const r = await runLive(liveArgs(), { yes: true, json: false, pat: "pat", call: entryThrows("timeout after 25000ms (no response)") as never, contractSpec: FAKE_SPEC });
+    assert.equal(r.status, "unknown", `a lost answer must not be labelled ${r.status}: ${r.reason}`);
+    assert.match(r.reason, /check open orders and positions before retrying/i, r.reason);
+  });
+
+  it("a definite refusal stays failed (control)", async () => {
+    const r = await runLive(liveArgs(), { yes: true, json: false, pat: "pat", call: entryThrows("upstream: execute_trade order rejected: cex-proxy 400: validation: bad symbol") as never, contractSpec: FAKE_SPEC });
+    assert.equal(r.status, "failed", `a definite refusal is a failure: ${r.reason}`);
+    assert.doesNotMatch(r.reason, /outcome unknown/i, r.reason);
+  });
+});
+
 // ── X4 (VKS5-F3) — NO CLI PATH RE-SENDS AN ENTRY ON ITS OWN ──────────
 //
 // The live path used to answer a venue "leverage cannot exceed N"
