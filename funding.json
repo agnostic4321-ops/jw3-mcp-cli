@@ -1,0 +1,66 @@
+{
+  "version": "v1.0.0",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "Tony Batalin",
+    "email": "ceo@jw3.ai",
+    "description": "Founder of JW3.ai; maintainer of jw3-mcp-cli.",
+    "webpageUrl": {
+      "url": "https://www.jw3.ai"
+    }
+  },
+  "projects": [
+    {
+      "guid": "jw3-mcp-cli",
+      "name": "JW3 MCP + CLI",
+      "description": "MIT-licensed MCP server and CLI that let AI agents read markets and propose trades with scoped permissions (read/propose/execute), no withdrawal permission, kill-switch supervisor and paper mode. Listed in the official MCP Registry.",
+      "webpageUrl": {
+        "url": "https://www.jw3.ai"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/agnostic4321-ops/jw3-mcp-cli"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "mcp",
+        "ai-agents",
+        "cli",
+        "fintech"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "evm-wallet",
+        "type": "other",
+        "address": "0x3dff530d463174ce726971ddda15d92a0c10ccb0",
+        "description": "EVM wallet (USDC/ETH on Ethereum or Base)"
+      },
+      {
+        "guid": "solana-wallet",
+        "type": "other",
+        "address": "29zwmYgT8AYf38M9NBoYUmsyrZo4paQ2kKxeEeQi5vs6",
+        "description": "Solana wallet"
+      }
+    ],
+    "plans": [
+      {
+        "guid": "maintenance",
+        "status": "active",
+        "name": "Maintenance and permission-layer hardening",
+        "description": "Maintenance and permission-layer hardening for jw3-mcp-cli: scoped read/propose/execute permissions, no withdrawal permission, kill-switch supervisor, paper mode, and parity for more markets (launchpads, prediction venues) in the MCP server and CLI.",
+        "amount": 10000,
+        "currency": "USD",
+        "frequency": "yearly",
+        "channels": [
+          "evm-wallet"
+        ]
+      }
+    ],
+    "history": []
+  }
+}
