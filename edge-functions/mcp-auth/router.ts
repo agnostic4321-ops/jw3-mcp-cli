@@ -24,6 +24,29 @@ export function isValidPkceShape(s: unknown): s is string {
 }
 
 /**
+ * OAuth redirect_uri policy (CS-01): `https://<host>…`, or plain `http://`
+ * on an exact loopback host (localhost, 127.0.0.1, [::1]) with any port and
+ * path. Every other scheme is refused: WHATWG URL gives
+ * `javascript://localhost/…` the hostname "localhost", so a hostname-only
+ * check let a script URL through as "loopback". No fragments, userinfo,
+ * whitespace/control characters or backslashes. Checked at /register AND at
+ * /authorize, /validate, /approve and /token, so rows registered before the
+ * policy stop working.
+ */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export function isAllowedRedirectUri(raw: unknown): raw is string {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048) return false;
+  // deno-lint-ignore no-control-regex
+  if (/[\u0000-\u0020\u007f\\#]/.test(raw)) return false;
+  let u: URL;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.username || u.password) return false;
+  if (u.protocol === "https:") return u.hostname.length > 0;
+  return u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname);
+}
+
+/**
  * Length-flat string compare for allowlist checks (/validate): walks the
  * full width of the longer input so match and mismatch take the same path.
  * This flattens the early-exit oracle between "unknown client" and

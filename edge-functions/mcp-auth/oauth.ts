@@ -36,7 +36,7 @@ import {
   randomSecret as randomId,
   sha256Hex,
 } from "../_shared/mcp-auth.ts";
-import { isValidPkceShape, safeEqualStrings } from "./router.ts";
+import { isAllowedRedirectUri, isValidPkceShape, safeEqualStrings } from "./router.ts";
 import { patPlanRefusal } from "./plan-limits.ts";
 const ISSUER = "https://www.jw3.ai/mcp";
 const APPROVE_URL = "https://www.jw3.ai/dashboard/mcp-approve";
@@ -79,13 +79,10 @@ export async function handleOAuth(req: Request, fnPath = "/mcp-oauth"): Promise<
       if (!jr.ok && jr.response.status === 413) return jr.response;
       const body = jr.ok ? (jr.value ?? {}) : {};
       const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.filter((u): u is string => typeof u === "string") : [];
-      const valid = uris.filter((u) => {
-        try {
-          const p = new URL(u);
-          return (p.protocol === "https:" || p.hostname === "localhost" || p.hostname === "127.0.0.1") && !u.includes("#");
-        } catch { return false; }
-      }).slice(0, 10);
-      if (valid.length === 0) return fail(400, "validation", "register needs redirect_uris (https or localhost, no fragments).");
+      // https://, or http:// on an exact loopback host only (CS-01: a
+      // hostname-only check accepted javascript://localhost/…).
+      const valid = uris.filter(isAllowedRedirectUri).slice(0, 10);
+      if (valid.length === 0) return fail(400, "validation", "register needs redirect_uris (https, or http on localhost/127.0.0.1/[::1]; no fragments).");
       const client_id = `jw3cli_${randomId(16)}`;
       const { error } = await admin.from("mcp_oauth_clients").insert({
         client_id,
@@ -121,7 +118,7 @@ export async function handleOAuth(req: Request, fnPath = "/mcp-oauth"): Promise<
       for (const uri of allowed) {
         if (typeof uri === "string" && safeEqualStrings(uri, redirect_uri)) found = true;
       }
-      if (!found || redirect_uri.length === 0) {
+      if (!found || !isAllowedRedirectUri(redirect_uri)) {
         return fail(400, "validation", "Unknown client or redirect_uri mismatch.");
       }
       return ok({ ok: true });
@@ -149,7 +146,8 @@ export async function handleOAuth(req: Request, fnPath = "/mcp-oauth"): Promise<
       const { data: client } = await admin.from("mcp_oauth_clients")
         .select("redirect_uris").eq("client_id", client_id).maybeSingle() as { data: { redirect_uris?: string[] } | null };
       const allowed = Array.isArray(client?.redirect_uris) ? client!.redirect_uris! : [];
-      if (!allowed.includes(redirect_uri)) {
+      // Scheme policy re-checked here so rows registered before it stop working.
+      if (!allowed.includes(redirect_uri) || !isAllowedRedirectUri(redirect_uri)) {
         return fail(400, "validation", "Unknown client or redirect_uri mismatch.");
       }
       // trade:execute grants need YOLO eligibility — checked again at /token
@@ -183,7 +181,7 @@ export async function handleOAuth(req: Request, fnPath = "/mcp-oauth"): Promise<
       }
       const { data: client } = await admin.from("mcp_oauth_clients")
         .select("redirect_uris").eq("client_id", client_id).maybeSingle() as { data: { redirect_uris?: string[] } | null };
-      if (!Array.isArray(client?.redirect_uris) || !client!.redirect_uris!.includes(redirect_uri)) {
+      if (!Array.isArray(client?.redirect_uris) || !client!.redirect_uris!.includes(redirect_uri) || !isAllowedRedirectUri(redirect_uri)) {
         return fail(400, "validation", "Unknown client or redirect_uri mismatch.");
       }
       // The code mints a token at /token: same plan-tier cap as a PAT create
@@ -242,7 +240,7 @@ export async function handleOAuth(req: Request, fnPath = "/mcp-oauth"): Promise<
       if (!row || row.used_at || new Date(row.expires_at).getTime() < Date.now()) {
         return fail(400, "validation", "Code expired, used, or unknown.", { oauth_error: "invalid_grant" });
       }
-      if (row.client_id !== g.client_id || row.redirect_uri !== g.redirect_uri) {
+      if (row.client_id !== g.client_id || row.redirect_uri !== g.redirect_uri || !isAllowedRedirectUri(row.redirect_uri)) {
         return fail(400, "validation", "client_id/redirect_uri mismatch.", { oauth_error: "invalid_grant" });
       }
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(g.code_verifier));
