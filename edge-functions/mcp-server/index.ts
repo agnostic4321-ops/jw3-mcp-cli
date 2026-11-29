@@ -98,8 +98,8 @@ import { parseStrictDecimal } from "./strict-decimal.ts";
 // B4e-F4/F5, VKS15-F5: the ONE place a write's isError decision is made.
 import { answerCloseWrite, answerWrite, answerWriteThrow, classifyWriteThrow, closeProtectionState, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
-import { limitsFor, parsePlansMode } from "../_shared/plans-contract.ts";
-import { readEntitlements } from "../_shared/entitlements.ts";
+import { limitsFor } from "../_shared/plans-contract.ts";
+import { plansModeFromEnv, readEntitlements } from "../_shared/entitlements.ts";
 import { executeRwaRead } from "../agent-chat/rwa.ts";
 import { executeUserProfileRead, withOnchainPerps } from "../agent-chat/user-profile.ts";
 import { executeCompareExecution } from "../agent-chat/compare-execution.ts";
@@ -268,7 +268,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
     const isProtection = toolName === "set_exits" || toolName === "cancel_order";
     // Plan tiers multiply the per-user budget (limitsFor(tier).mcpRateX) ONLY
     // when PLANS_MODE=enforce; off/shadow keep today's budgets exactly.
-    const rateX = parsePlansMode(Deno.env.get("PLANS_MODE")) === "enforce"
+    const rateX = plansModeFromEnv() === "enforce"
       ? limitsFor((await readEntitlements(admin, userId)).tier).mcpRateX
       : 1;
     const budget = scaleRateLimit(toolRateLimitFor(toolName, isProtection), rateX);

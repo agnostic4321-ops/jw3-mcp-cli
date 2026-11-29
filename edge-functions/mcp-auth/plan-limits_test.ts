@@ -73,3 +73,24 @@ Deno.test("token create + OAuth approve both run the plan check", async () => {
   assertMatch(token, /patPlanRefusal\(admin, userId, scopes\)/);
   assertMatch(oauth, /patPlanRefusal\(admin, auth\.userId, scopes\)/);
 });
+
+Deno.test("CS-05: PLANS_MODE is read like the app (trim + lowercase via plansModeFromEnv)", async () => {
+  const prev = Deno.env.get("PLANS_MODE");
+  try {
+    for (const raw of ["enforce\n", " Enforce ", "ENFORCE"]) {
+      Deno.env.set("PLANS_MODE", raw);
+      // Default mode argument = the env: a free user over the cap is refused, not silently "off".
+      assertMatch(await patPlanRefusal(fakeAdmin("free", live(1)).admin, uid(), ["mcp:read"]) ?? "", /allows 1 active harness token/, JSON.stringify(raw));
+    }
+  } finally {
+    if (prev === undefined) Deno.env.delete("PLANS_MODE");
+    else Deno.env.set("PLANS_MODE", prev);
+  }
+});
+
+Deno.test("CS-05: no harness file parses the raw PLANS_MODE env (one reader: plansModeFromEnv)", async () => {
+  for (const f of ["./plan-limits.ts", "../mcp-server/index.ts", "../mcp-server/chat-cards.ts"]) {
+    const src = await Deno.readTextFile(new URL(f, import.meta.url));
+    assertEquals(/parsePlansMode\(\s*Deno\.env/.test(src), false, f);
+  }
+});

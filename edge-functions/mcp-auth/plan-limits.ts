@@ -7,8 +7,8 @@
 // mints anyway; off is today's behaviour. Existing tokens are never touched
 // (a downgrade does not revoke anything), and rotate keeps its row count.
 import type { AnyClient } from "../_shared/clients.ts";
-import { readEntitlements } from "../_shared/entitlements.ts";
-import { limitsFor, parsePlansMode, type PlansMode, type PlanTier } from "../_shared/plans-contract.ts";
+import { plansModeFromEnv, readEntitlements } from "../_shared/entitlements.ts";
+import { limitsFor, type PlansMode, type PlanTier } from "../_shared/plans-contract.ts";
 
 const SCOPE_RANK: Readonly<Record<string, number>> = { "mcp:read": 0, "trade:propose": 1, "trade:execute": 2 };
 
@@ -43,7 +43,7 @@ export async function patPlanRefusal(
   admin: AnyClient,
   userId: string,
   scopes: readonly string[],
-  mode: PlansMode = parsePlansMode(Deno.env.get("PLANS_MODE")),
+  mode: PlansMode = plansModeFromEnv(),
   nowMs: number = Date.now(),
 ): Promise<string | null> {
   if (mode === "off") return null;

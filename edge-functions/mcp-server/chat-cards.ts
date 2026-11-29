@@ -14,8 +14,7 @@ import { validateToolArgs } from "../agent-chat/arg-validate.ts";
 import { rwaTradeLink } from "../agent-chat/rwa.ts";
 import { planFeatureFor, planToolVerdict } from "../agent-chat/advanced-orders.ts";
 import { planLegs } from "../agent-chat/strategy-plan.ts";
-import { readEntitlements } from "../_shared/entitlements.ts";
-import { parsePlansMode } from "../_shared/plans-contract.ts";
+import { plansModeFromEnv, readEntitlements } from "../_shared/entitlements.ts";
 import {
   APP_ORIGIN,
   CHAT_CARD_ACTION_TYPE,
@@ -90,7 +89,7 @@ export async function handleChatCard(
   if (!verdict.ok) return toolError(id, `validation: ${verdict.error}`, { hint: verdict.hint });
 
   const feature = planFeatureFor(name);
-  const mode = parsePlansMode(Deno.env.get("PLANS_MODE"));
+  const mode = plansModeFromEnv();
   if (feature && mode !== "off") {
     const ent = await readEntitlements(ctx.admin, ctx.userId).catch(() => null);
     const pv = planToolVerdict(feature, ent, mode);
