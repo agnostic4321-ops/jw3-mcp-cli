@@ -23,7 +23,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC="${JW3_AI_DIR:-$ROOT/../jw3_ai}"
 PROJECT_REF="${PROJECT_REF:-nzhbfeahymmyqerzjgbt}"
 
-for d in "$SRC/supabase/functions/_shared" "$SRC/supabase/functions/agent-chat"; do
+for d in "$SRC/supabase/functions/_shared" "$SRC/supabase/functions/agent-chat" "$SRC/supabase/functions/agent-jobs"; do
   if [ ! -d "$d" ]; then
     echo "❌ missing source dir: $d" >&2
     echo "   set JW3_AI_DIR to the jw3_ai checkout and retry." >&2
@@ -45,11 +45,21 @@ find "$ROOT/edge-functions/_shared" -name '*_test.ts' -delete
 # whole directory shipped 4,174 lines unreachable from the harness (index.ts,
 # tools.ts, the prompt sections, …) and made every chat-side edit look like
 # harness drift. New imports need a name here, deliberately.
-AGENT_CHAT_FILES="read-tools.ts news-brief.ts predictions.ts jev-gate.ts"
+# arg-validate.ts + tools.ts ride along for ONE reason: validateToolArgs is the
+# chat's own args contract for the propose_* cards (schema + cross-field
+# rules), so an MCP card is refused exactly where a chat card would be.
+AGENT_CHAT_FILES="read-tools.ts news-brief.ts predictions.ts jev-gate.ts launchpads.ts rwa.ts user-profile.ts compare-execution.ts advanced-orders.ts strategy-plan.ts arg-validate.ts tools.ts"
 rm -rf "$ROOT/edge-functions/agent-chat"
 mkdir -p "$ROOT/edge-functions/agent-chat"
 for f in $AGENT_CHAT_FILES; do
   cp "$SRC/supabase/functions/agent-chat/$f" "$ROOT/edge-functions/agent-chat/$f"
+done
+# agent-jobs: only the pure contract advanced-orders.ts imports (DCA/schedule bounds).
+AGENT_JOBS_FILES="contract.ts"
+rm -rf "$ROOT/edge-functions/agent-jobs"
+mkdir -p "$ROOT/edge-functions/agent-jobs"
+for f in $AGENT_JOBS_FILES; do
+  cp "$SRC/supabase/functions/agent-jobs/$f" "$ROOT/edge-functions/agent-jobs/$f"
 done
 
 # Hash-parity: the materialized copies must be byte-identical to the
@@ -69,7 +79,13 @@ for f in $AGENT_CHAT_FILES; do
     exit 1
   fi
 done
-echo "✅ hash-parity clean (edge-functions/_shared + the agent-chat allowlist match the jw3_ai checkout)"
+for f in $AGENT_JOBS_FILES; do
+  if ! cmp -s "$SRC/supabase/functions/agent-jobs/$f" "$ROOT/edge-functions/agent-jobs/$f"; then
+    echo "❌ agent-jobs/$f missing from the source or differs from $SRC/supabase/functions/agent-jobs/$f" >&2
+    exit 1
+  fi
+done
+echo "✅ hash-parity clean (edge-functions/_shared + the agent-chat/agent-jobs allowlists match the jw3_ai checkout)"
 
 # The committed tools ride these shared modules — fail closed if a source
 # edit renames them instead of deploying a silently-stale surface.
@@ -79,7 +95,12 @@ grep -q "NEWS_BRIEF_PARAMETERS" "$ROOT/edge-functions/agent-chat/news-brief.ts" 
   || { echo "❌ agent-chat/news-brief.ts lacks NEWS_BRIEF_PARAMETERS (news params)"; exit 1; }
 grep -q "propose_diary_note" "$ROOT/edge-functions/mcp-server/tools.ts" \
   || { echo "❌ mcp-server/tools.ts lacks propose_diary_note (diary-note)"; exit 1; }
-echo "✅ shared surface present (open_orders + diary-note + news-params)"
+for sym in "rwa.ts:executeRwaRead" "rwa.ts:rwaTradeLink" "user-profile.ts:executeUserProfileRead" "user-profile.ts:withOnchainPerps" \
+  "compare-execution.ts:executeCompareExecution" "arg-validate.ts:validateToolArgs" "advanced-orders.ts:planToolVerdict"; do
+  grep -q "${sym#*:}" "$ROOT/edge-functions/agent-chat/${sym%%:*}" \
+    || { echo "❌ agent-chat/${sym%%:*} lacks ${sym#*:} (cycle-2 MCP tools)"; exit 1; }
+done
+echo "✅ shared surface present (open_orders + diary-note + news-params + rwa/profile/compare/advanced cards)"
 
 echo "→ deno check (harness functions)"
 for fn in mcp-server mcp-auth mcp-oauth mcp-token; do
@@ -102,7 +123,7 @@ mkdir -p "$STAGE/supabase/functions"
 cp "$ROOT/supabase/config.toml" "$STAGE/supabase/config.toml"
 # NOTE: no trailing slash on the source — on macOS `cp -R src/ dst` copies
 # the CONTENTS, which would flatten every function into one dir.
-for name in mcp-server mcp-auth mcp-oauth mcp-token _shared agent-chat; do
+for name in mcp-server mcp-auth mcp-oauth mcp-token _shared agent-chat agent-jobs; do
   cp -R "$ROOT/edge-functions/$name" "$STAGE/supabase/functions/"
 done
 

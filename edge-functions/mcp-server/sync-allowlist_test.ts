@@ -23,7 +23,14 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 const SCRIPT = `${ROOT}scripts/sync-edge-shared.sh`;
 const APP = Deno.env.get("JW3_AI_DIR") ?? `${ROOT}../jw3_ai`;
 const APP_PRESENT = existsSync(`${APP}/supabase/functions/agent-chat`);
-const ALLOWLIST = ["jev-gate.ts", "news-brief.ts", "predictions.ts", "read-tools.ts"];
+// Cycle 2: + rwa / user-profile / compare-execution (shared readers), the
+// advanced-order + strategy-plan cards, and arg-validate.ts + tools.ts (the
+// chat's own validateToolArgs, so MCP cards share the chat args contract)
+// with launchpads.ts, which read-tools.ts and tools.ts import.
+const ALLOWLIST = [
+  "advanced-orders.ts", "arg-validate.ts", "compare-execution.ts", "jev-gate.ts", "launchpads.ts",
+  "news-brief.ts", "predictions.ts", "read-tools.ts", "rwa.ts", "strategy-plan.ts", "tools.ts", "user-profile.ts",
+];
 
 if (!APP_PRESENT) {
   console.log(
@@ -58,9 +65,12 @@ Deno.test({
     assertEquals(names, ALLOWLIST);
     // The trimmed tree must not carry the chat entrypoints that used to ride
     // along with the full copy (they would drag the whole module graph in).
-    for (const gone of ["index.ts", "tools.ts", "execute.ts", "prompts.ts"]) {
+    for (const gone of ["index.ts", "execute.ts", "prompts.ts"]) {
       assert(!names.includes(gone), `agent-chat sync must not vendor ${gone}`);
     }
+    // agent-jobs: only the pure contract advanced-orders.ts imports.
+    const jobs = [...Deno.readDirSync(`${ROOT}edge-functions/agent-jobs`)].map((e) => e.name).sort();
+    assertEquals(jobs, ["contract.ts"]);
   },
 });
 
