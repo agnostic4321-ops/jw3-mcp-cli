@@ -23,6 +23,7 @@ import {
   randomSecret,
   sha256Hex,
 } from "../_shared/mcp-auth.ts";
+import { patPlanRefusal } from "./plan-limits.ts";
 
 /** Default token lifetime (days) when the caller passes no expiry. */
 const DEFAULT_EXPIRY_DAYS = 90;
@@ -92,6 +93,9 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
       // trade:execute mints ONLY while the user is YOLO-eligible (kill switch
       // off, autonomy != propose_only) — same gate the chat YOLO flow uses.
       const scopes = filterScopes(body.scopes);
+      // Plan tiers cap live tokens and their best scope (PLANS_MODE=enforce only).
+      const planBlocked = await patPlanRefusal(admin, userId, scopes);
+      if (planBlocked) return fail(403, "forbidden", planBlocked);
       if (scopes.includes("trade:execute")) {
         const blocked = await requireYoloEligible(admin, userId);
         if (blocked) {

@@ -37,6 +37,7 @@ import {
   sha256Hex,
 } from "../_shared/mcp-auth.ts";
 import { isValidPkceShape, safeEqualStrings } from "./router.ts";
+import { patPlanRefusal } from "./plan-limits.ts";
 const ISSUER = "https://www.jw3.ai/mcp";
 const APPROVE_URL = "https://www.jw3.ai/dashboard/mcp-approve";
 
@@ -185,6 +186,10 @@ export async function handleOAuth(req: Request, fnPath = "/mcp-oauth"): Promise<
       if (!Array.isArray(client?.redirect_uris) || !client!.redirect_uris!.includes(redirect_uri)) {
         return fail(400, "validation", "Unknown client or redirect_uri mismatch.");
       }
+      // The code mints a token at /token: same plan-tier cap as a PAT create
+      // (PLANS_MODE=enforce only).
+      const planBlocked = await patPlanRefusal(admin, auth.userId, scopes);
+      if (planBlocked) return fail(403, "forbidden", planBlocked);
       if (scopes.includes("trade:execute")) {
         const blocked = await requireYoloEligible(admin, auth.userId);
         if (blocked) {
