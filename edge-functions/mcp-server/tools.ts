@@ -481,6 +481,14 @@ export const TOOLS = [
 
 /** Pre-auth gateway bucket: per-IP, before requireUser. Fail closed. */
 export const GATEWAY_RATE_LIMIT = { limit: 120, windowSec: 60, bucket: "mcp-server:gateway" };
+/**
+ * Anonymous `tools/list` budget per IP (CS-04): the catalogue is the one
+ * large unauthenticated response, so it passes this limiter first.
+ * initialize / ping / notifications stay static with no I/O.
+ */
+export const ANON_LIST_RATE_LIMIT = { limit: 30, windowSec: 60, bucket: "mcp-server:anon-list" };
+/** Max calls in one JSON-RPC batch (CS-04): bigger batches are one Invalid Request. */
+export const MAX_RPC_BATCH = 20;
 /** Default per-user bucket for cheap reads. */
 export const DEFAULT_TOOL_RATE_LIMIT = { limit: 60, windowSec: 60, bucket: "mcp-server" };
 /** Exit-arming bucket: a position must always be able to arm its stop. */
@@ -1007,16 +1015,39 @@ function anonymousPayload(method: string): unknown {
   return null;
 }
 
+/** True when `body` is a JSON-RPC batch over MAX_RPC_BATCH calls (CS-04). */
+export function rpcBatchTooLarge(body: unknown): boolean {
+  return Array.isArray(body) && body.length > MAX_RPC_BATCH;
+}
+
+/** True for a tokenless discovery body that asks for `tools/list`: the one
+ *  large anonymous response, served only after the per-IP
+ *  ANON_LIST_RATE_LIMIT check (CS-04). */
+export function anonymousListPending(authHeader: string | null, body: RpcReq | RpcReq[]): boolean {
+  if ((authHeader ?? "").trim() !== "" || !isAnonymousBody(body)) return false;
+  return (Array.isArray(body) ? body : [body]).some((r) => r.method === "tools/list");
+}
+
 /** Anonymous discovery gate: ready Response when no token is needed (single
  *  request or a batch made only of discovery methods), null when the caller
  *  must go through requireUser (which 401s without a valid token). Pure: no
- *  user, no DB, no token lookups. */
-export function anonymousDiscovery(authHeader: string | null, body: RpcReq | RpcReq[]): Response | null {
+ *  user, no DB, no token lookups. A body asking for `tools/list` answers only
+ *  with `listLimited: true` (the caller ran ANON_LIST_RATE_LIMIT first);
+ *  without it the gate returns null, so a missed limiter fails safe. */
+export function anonymousDiscovery(
+  authHeader: string | null,
+  body: RpcReq | RpcReq[],
+  opts: { listLimited?: boolean } = {},
+): Response | null {
+  if (rpcBatchTooLarge(body)) {
+    return rpcError(null, -32600, `Invalid Request: a batch carries at most ${MAX_RPC_BATCH} calls.`);
+  }
   // A caller carrying a token keeps today's path exactly: an invalid or
   // expired token still gets the 401 challenge, even for discovery, so
   // OAuth clients refresh.
   if ((authHeader ?? "").trim() !== "") return null;
   if (!isAnonymousBody(body)) return null;
+  if (!opts.listLimited && anonymousListPending(authHeader, body)) return null;
   if (Array.isArray(body)) {
     const out: unknown[] = [];
     for (const r of body) {

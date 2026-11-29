@@ -39,7 +39,7 @@ import { cacheGet, cacheSet } from "../_shared/cache.ts";
 import { JEV_TTL_MS, jevCacheKey } from "../_shared/jev-cache.ts";
 import { requireYoloEligible } from "../_shared/execute-guard.ts";
 import { buildInsightsSnapshot } from "../_shared/insights-snapshot.ts";
-import { TOOLS, anonymousDiscovery, callEdge, hopFor, hopHeadersFor, rpcError, rpcOk, toolError, toolOk, protectedResourceDoc, rpcAuthChallenge, MCP_PROTOCOL_VERSION, MCP_SERVER_INFO } from "./tools.ts";
+import { TOOLS, ANON_LIST_RATE_LIMIT, anonymousDiscovery, anonymousListPending, callEdge, hopFor, hopHeadersFor, rpcError, rpcOk, toolError, toolOk, protectedResourceDoc, rpcAuthChallenge, MCP_PROTOCOL_VERSION, MCP_SERVER_INFO } from "./tools.ts";
 import {
   GATEWAY_RATE_LIMIT,
   MAX_PROPOSAL_JEV_CHARS,
@@ -152,10 +152,36 @@ Deno.serve(withHandler("mcp-server", async (req) => {
     // because these responses are static (no user, no DB): a tokenless ping
     // must not wait on a PostgREST round trip. Requests carrying an
     // Authorization header always fall through to today's path below.
+    // Batches over MAX_RPC_BATCH are refused here too (CS-04), with no I/O.
     const anon = anonymousDiscovery(req.headers.get("authorization"), rawBody);
     if (anon) return anon;
 
     const admin = getServiceClient();
+
+    // CS-04: anonymous tools/list is the one large unauthenticated answer
+    // (the full catalogue), so it spends a per-IP budget first. Fail closed
+    // like the gateway: a limiter outage refuses discovery, never tool calls'
+    // budgets. initialize/ping were answered above without any I/O.
+    if (anonymousListPending(req.headers.get("authorization"), rawBody)) {
+      try {
+        const rl = await checkRateLimit(admin, {
+          bucket: ANON_LIST_RATE_LIMIT.bucket,
+          subject: `ip:${ipFromRequest(req)}`,
+          limit: ANON_LIST_RATE_LIMIT.limit,
+          windowSec: ANON_LIST_RATE_LIMIT.windowSec,
+          failClosed: true,
+        });
+        if (!rl.ok) {
+          logServer(corr, `anon tools/list rate-limited: ${rl.error}`);
+          return rpcError(reqId, -32002, `rate_limited: discovery busy (ref ${corr})`);
+        }
+      } catch (e) {
+        logServer(corr, "anon-list limiter failed:", e instanceof Error ? e.message : e);
+        return rpcError(reqId, -32002, `rate_limited: limiter unavailable (ref ${corr})`);
+      }
+      return anonymousDiscovery(req.headers.get("authorization"), rawBody, { listLimited: true }) ??
+        rpcError(reqId, -32600, "Invalid Request: expected JSON-RPC 2.0 with method.");
+    }
 
     // ── PRE-AUTH GATEWAY BUCKET (per IP, before auth) ──
     // Unauthenticated callers share the user's budget otherwise: a blind

@@ -731,7 +731,9 @@ Deno.test("mcp anonymous discovery: initialize returns 200 with protocolVersion 
 });
 
 Deno.test("mcp anonymous discovery: tools/list returns the full public catalog", async () => {
-  const res = anonymousDiscovery(null, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+  // CS-04: tools/list answers only once the caller ran the anon-list limiter.
+  assert.equal(anonymousDiscovery(null, { jsonrpc: "2.0", id: 2, method: "tools/list" }), null);
+  const res = anonymousDiscovery(null, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { listLimited: true });
   assert.ok(res instanceof Response, "anonymous tools/list must dispatch without a token");
   assert.equal(res.status, 200);
   const body = await res.json() as { jsonrpc: string; id: number; result: { tools: unknown[] } };
@@ -800,7 +802,7 @@ Deno.test("mcp anonymous discovery: a pure discovery batch returns one envelope 
     { jsonrpc: "2.0", id: 1, method: "initialize" },
     { jsonrpc: "2.0", id: 2, method: "ping" },
     { jsonrpc: "2.0", id: 3, method: "tools/list" },
-  ]);
+  ], { listLimited: true });
   assert.ok(res instanceof Response, "a pure discovery batch must dispatch without a token");
   assert.equal(res.status, 200);
   const arr = await res.json() as Array<{ jsonrpc: string; id: number; result: unknown }>;
@@ -828,7 +830,7 @@ Deno.test("mcp anonymous discovery: gate answers with fetch stubbed to throw (no
   }) as typeof fetch;
   try {
     for (const [id, method, expect] of [[9, "ping", 200], [10, "initialize", 200], [11, "tools/list", 200]] as Array<[number, string, number]>) {
-      const res = anonymousDiscovery(null, { jsonrpc: "2.0", id, method });
+      const res = anonymousDiscovery(null, { jsonrpc: "2.0", id, method }, { listLimited: method === "tools/list" });
       assert.ok(res instanceof Response, `${method} must dispatch without a token`);
       assert.equal(res.status, expect);
       await res.json();
@@ -840,7 +842,7 @@ Deno.test("mcp anonymous discovery: gate answers with fetch stubbed to throw (no
       { jsonrpc: "2.0", id: 1, method: "initialize" },
       { jsonrpc: "2.0", id: 9, method: "ping" },
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
-    ]);
+    ], { listLimited: true });
     assert.ok(batch instanceof Response);
     assert.equal(batch.status, 200);
     await batch.json();
