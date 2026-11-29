@@ -15,6 +15,7 @@ import { strict as assert } from "node:assert";
 import {
   ANALYZE_MARKET_PARAMETERS,
   ANONYMOUS_METHODS,
+  CHAT_CARD_NAMES,
   DEFAULT_TOOL_RATE_LIMIT,
   HARNESS_READ_LIVE_DATUM_PARAMETERS,
   IDEMPOTENCY_KEY_MAX_LEN,
@@ -348,6 +349,14 @@ Deno.test("mcp tools: every tool has a handler branch (no dead tools)", async ()
       if (!dp.includes("handleDailyPrep")) {
         throw new Error("daily_prep has no handler in daily-prep.ts");
       }
+    }
+    if ((CHAT_CARD_NAMES as readonly string[]).includes(t.name)) {
+      // Cycle-2 chat cards: one delegated branch (isChatCard → chat-cards.ts).
+      const cards = await handlerSource("./chat-cards.ts");
+      if (!index.includes("isChatCard(name)") || !cards.includes("export async function handleChatCard")) {
+        throw new Error(`${t.name} has no handler (isChatCard → handleChatCard)`);
+      }
+      continue;
     }
     if (!index.includes(`name === "${t.name}"`)) {
       throw new Error(`mcp-server/index.ts has no branch for tool: ${t.name}`);

@@ -74,6 +74,42 @@ import {
   READ_VENUE_BALANCES_DESCRIPTION,
   READ_VENUE_BALANCES_PARAMETERS,
 } from "../_shared/venue-balances.ts";
+import { proposeRwaTradeTool, READ_RWA_DESCRIPTION, READ_RWA_PARAMETERS } from "../agent-chat/rwa.ts";
+import { READ_USER_PROFILE_DESCRIPTION, READ_USER_PROFILE_PARAMETERS } from "../agent-chat/user-profile.ts";
+import { COMPARE_EXECUTION_DESCRIPTION, COMPARE_EXECUTION_PARAMETERS } from "../agent-chat/compare-execution.ts";
+import { proposeDcaTool, proposeScheduleTool, proposeTwapTool } from "../agent-chat/advanced-orders.ts";
+import { proposeStrategyPlanTool } from "../agent-chat/strategy-plan.ts";
+
+/** Cycle-2 approval cards: the chat tool's own schema (same args, by
+ *  reference) behind the MCP approval-card copy. Approving only opens an
+ *  in-app ticket the user signs (NEVER_AUTO_EXECUTE in the app). */
+const CHAT_CARDS = [
+  { def: proposeRwaTradeTool, title: "Propose tokenized-stock trade" },
+  { def: proposeTwapTool, title: "Propose TWAP order" },
+  { def: proposeDcaTool, title: "Propose recurring buy (DCA)" },
+  { def: proposeScheduleTool, title: "Propose scheduled card" },
+  { def: proposeStrategyPlanTool, title: "Propose strategy plan" },
+] as const;
+
+/** Chat card name -> the agent_action_log.action_type the chat writes for it. */
+export const CHAT_CARD_ACTION_TYPE = {
+  propose_rwa_trade: "swap",
+  propose_twap: "twap_bot",
+  propose_dca: "dca_bot",
+  propose_schedule: "advanced_order",
+  propose_strategy_plan: "save_strategy",
+} as const;
+export type ChatCardName = keyof typeof CHAT_CARD_ACTION_TYPE;
+export const CHAT_CARD_NAMES = Object.keys(CHAT_CARD_ACTION_TYPE) as ChatCardName[];
+
+const chatCardTools = CHAT_CARDS.map(({ def, title }) => ({
+  name: def.function.name,
+  title,
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  description:
+    `APPROVAL CARD ONLY — NEVER auto-executed. ${def.function.description} Recorded as a proposed card; the result carries deep_link, the in-app page where the user reviews, confirms and signs. Never executes, never moves funds. Needs the trade:propose scope (PAT).`,
+  inputSchema: def.function.parameters,
+}));
 
 /** Shared analyze_market parameters — the same JEV verdict as chat
  *  consult_jev (see agent-chat/jev-gate.ts + agent-chat/tools.ts),
@@ -400,6 +436,28 @@ export const TOOLS = [
     inputSchema: NEWS_BRIEF_PARAMETERS,
   },
   {
+    name: "read_rwa",
+    title: "Read tokenized stocks / RWA",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    description: READ_RWA_DESCRIPTION,
+    inputSchema: READ_RWA_PARAMETERS,
+  },
+  {
+    name: "read_user_profile",
+    title: "Read planning profile",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    description: READ_USER_PROFILE_DESCRIPTION,
+    inputSchema: READ_USER_PROFILE_PARAMETERS,
+  },
+  {
+    name: "compare_execution",
+    title: "Compare execution routes",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    description: COMPARE_EXECUTION_DESCRIPTION,
+    inputSchema: COMPARE_EXECUTION_PARAMETERS,
+  },
+  ...chatCardTools,
+  {
     name: "get_insights",
     title: "Insights summary",
     annotations: { readOnlyHint: true, openWorldHint: true },
@@ -440,6 +498,9 @@ export const TOOL_RATE_LIMITS: Record<string, { limit: number; windowSec: number
   list_fills: { limit: 20, windowSec: 60, bucket: "mcp-server:list_fills" },
   read_closed_pnl: { limit: 20, windowSec: 60, bucket: "mcp-server:read_closed_pnl" },
   reconcile_realized_pnl: { limit: 10, windowSec: 60, bucket: "mcp-server:reconcile_realized_pnl" },
+  // Fan-outs over every book / wallet / venue read the user has.
+  compare_execution: { limit: 20, windowSec: 60, bucket: "mcp-server:compare_execution" },
+  read_user_profile: { limit: 20, windowSec: 60, bucket: "mcp-server:read_user_profile" },
 };
 
 export function toolRateLimitFor(
@@ -448,6 +509,54 @@ export function toolRateLimitFor(
 ): { limit: number; windowSec: number; bucket: string } {
   if (isProtection) return PROTECTION_TOOL_RATE_LIMIT;
   return TOOL_RATE_LIMITS[toolName] ?? DEFAULT_TOOL_RATE_LIMIT;
+}
+
+/**
+ * Plan multiplier on a per-user bucket (`limitsFor(tier).mcpRateX`). The
+ * caller passes 1 unless PLANS_MODE=enforce, so off/shadow keep today's
+ * budgets; a bad multiplier never shrinks a budget below today's.
+ */
+export function scaleRateLimit<T extends { limit: number }>(budget: T, rateX: number): T {
+  const x = Number.isFinite(rateX) && rateX > 1 ? rateX : 1;
+  return x === 1 ? budget : { ...budget, limit: Math.floor(budget.limit * x) };
+}
+
+/** Public app origin: MCP deep links are absolute (a harness has no base URL). */
+export const APP_ORIGIN = "https://www.jw3.ai";
+
+/**
+ * Perps-ticket TWAP landing for a propose_twap card. Mirrors the app's
+ * `twapRoute` (src/components/agents/agentRoutes.ts): HlTwapControl reads
+ * twap / twapRandom, reduce-only rides reduceOnly.
+ */
+export function twapDeepLink(g: Record<string, unknown>): string {
+  const s = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const q = new URLSearchParams({ mode: "dex", venue: s(g.venue) ?? "hyperliquid" });
+  const market = s(g.market);
+  if (market) { q.set("market", market); q.set("symbol", market); }
+  const side = s(g.side)?.toLowerCase();
+  if (side === "long" || side === "short") q.set("side", side);
+  const size = s(g.size);
+  if (size && Number(size) > 0) q.set("size", size);
+  q.set("orderType", "market");
+  const m = typeof g.duration_minutes === "number" ? g.duration_minutes : Number(g.duration_minutes);
+  if (Number.isInteger(m) && m > 0) q.set("twap", String(m));
+  if (g.randomize === true) q.set("twapRandom", "1");
+  if (g.reduce_only === true) q.set("reduceOnly", "1");
+  return `/dashboard/trading?${q.toString()}`;
+}
+
+/** Swaps landing for a propose_dca card: one slice by hand (the app's `dcaSwapRoute`). */
+export function dcaDeepLink(g: Record<string, unknown>): string {
+  const q = new URLSearchParams({ tab: "swap", chain: "solana" });
+  if (typeof g.input_token === "string" && g.input_token) q.set("from", g.input_token);
+  if (typeof g.output_token === "string" && g.output_token) q.set("to", g.output_token);
+  const total = Number(g.total_amount);
+  const orders = Number(g.orders);
+  if (Number.isFinite(total) && total > 0 && Number.isFinite(orders) && orders > 0) {
+    q.set("amount", String(Math.floor((total / orders) * 1e6) / 1e6));
+  }
+  return `/dashboard/swaps?${q.toString()}`;
 }
 
 /**

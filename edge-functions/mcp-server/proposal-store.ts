@@ -25,7 +25,10 @@
 //                      NOT NULL.
 import type { ToolCtx } from "./tools.ts";
 
-export type ProposalKind = "trade_setup" | "trade_ideas" | "bracket";
+export type ProposalKind =
+  | "trade_setup" | "trade_ideas" | "bracket"
+  // Cycle-2 chat cards (chat-cards.ts): the same action_type the chat writes.
+  | "swap" | "twap_bot" | "dca_bot" | "advanced_order" | "save_strategy";
 
 /**
  * The `params` payload of one action row. `tool` + `args` are the pinned

@@ -49,6 +49,7 @@ import {
   internalErrorText,
   logServer,
   newCorrelationId,
+  scaleRateLimit,
   toolRateLimitFor,
   upstreamErrorText,
   validateArgsAgainstSchema,
@@ -97,6 +98,12 @@ import { parseStrictDecimal } from "./strict-decimal.ts";
 // B4e-F4/F5, VKS15-F5: the ONE place a write's isError decision is made.
 import { answerCloseWrite, answerWrite, answerWriteThrow, classifyWriteThrow, closeProtectionState, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
+import { limitsFor, parsePlansMode } from "../_shared/plans-contract.ts";
+import { readEntitlements } from "../_shared/entitlements.ts";
+import { executeRwaRead } from "../agent-chat/rwa.ts";
+import { executeUserProfileRead, withOnchainPerps } from "../agent-chat/user-profile.ts";
+import { executeCompareExecution } from "../agent-chat/compare-execution.ts";
+import { handleChatCard, isChatCard } from "./chat-cards.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
 
@@ -233,7 +240,12 @@ Deno.serve(withHandler("mcp-server", async (req) => {
     // minute the protection path may need.
     const toolName = typeof params?.name === "string" ? params.name : "";
     const isProtection = toolName === "set_exits" || toolName === "cancel_order";
-    const budget = toolRateLimitFor(toolName, isProtection);
+    // Plan tiers multiply the per-user budget (limitsFor(tier).mcpRateX) ONLY
+    // when PLANS_MODE=enforce; off/shadow keep today's budgets exactly.
+    const rateX = parsePlansMode(Deno.env.get("PLANS_MODE")) === "enforce"
+      ? limitsFor((await readEntitlements(admin, userId)).tier).mcpRateX
+      : 1;
+    const budget = scaleRateLimit(toolRateLimitFor(toolName, isProtection), rateX);
     try {
       const rl = await checkRateLimit(admin, {
         bucket: budget.bucket,
@@ -329,7 +341,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
       return new Response(null, { status: 202 });
     }
     if (body.method === "tools/list") {
-      // No pagination needed at 26 tools, but accept cursor for conformance.
+      // No pagination needed at ~35 tools, but accept cursor for conformance.
       return rpcOk(body.id, { tools: TOOLS });
     }
     if (body.method === "tools/call") {
@@ -363,7 +375,11 @@ Deno.serve(withHandler("mcp-server", async (req) => {
               const venueCheck = validateVenueSlug(args.exchange);
               if (!venueCheck.ok) return toolError(body.id, `validation: read_live_datum ${kind}: ${venueCheck.error}`);
             }
-            return readResult(body.id, `${kind} read`, await executePositionsBalancesRead(kind, args, readDeps));
+            const read = await executePositionsBalancesRead(kind, args, readDeps);
+            // Unfiltered positions also carry on-chain perps (HL/dYdX/Pacifica),
+            // same as agent-chat: a DEX-only user is not "flat".
+            const unfiltered = kind === "positions" && !args.connectionId && !args.exchange;
+            return readResult(body.id, `${kind} read`, unfiltered ? await withOnchainPerps(read as Record<string, unknown>, readDeps) : read);
           }
           if (kind === "market") {
             const venueCheck = validateVenueSlug(args.exchange);
@@ -1815,6 +1831,34 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           return handleExecuteTrade(
             { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
             body.id, args,
+          );
+        }
+        if (name === "read_rwa" || name === "compare_execution") {
+          // Shared chat readers (agent-chat/rwa.ts, compare-execution.ts):
+          // same args, same payload. Their own validation / "data
+          // unavailable" refusals are safe text and pass through labelled;
+          // anything else stays the generic upstream envelope.
+          const out = name === "read_rwa"
+            ? await executeRwaRead(args, { supaUrl })
+            : await executeCompareExecution(args, readDeps);
+          const err = (out as { error?: unknown; code?: unknown; hint?: unknown });
+          if (typeof err.error === "string" && (err.code === "validation" || err.error.startsWith("validation:"))) {
+            return toolError(body.id, `validation: ${err.error.replace(/^validation:\s*/, "")}`, err.hint ? { hint: err.hint } : undefined);
+          }
+          if (typeof err.error === "string" && err.code === "upstream") {
+            return toolError(body.id, `upstream: ${err.error}`, err.hint ? { hint: err.hint } : undefined);
+          }
+          return readResult(body.id, `${name} read`, out);
+        }
+        if (name === "read_user_profile") {
+          // One-call planning profile (same reader as agent-chat): failed legs
+          // are named in `gaps`, never zero.
+          return readResult(body.id, "user profile read", await executeUserProfileRead(readDeps));
+        }
+        if (isChatCard(name)) {
+          return handleChatCard(
+            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
+            body.id, name, args, corr,
           );
         }
         if (name === "read_news_brief") {

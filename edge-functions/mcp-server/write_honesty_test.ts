@@ -577,7 +577,9 @@ Deno.test("S4a-3: the write-tool registry is exactly the set this file decides o
     .map((t) => t.name)
     .sort();
   const venue = PAYLOAD_FAILURES.map((r) => r.tool).sort();
-  const dbOnlyInThisFile = ["daily_prep", "propose_bracket", "propose_close_all_positions", "propose_diary_note", "propose_predict_market", "propose_trade", "propose_trade_ideas", "reconcile_realized_pnl"];
+  const dbOnlyInThisFile = ["daily_prep", "propose_bracket", "propose_close_all_positions", "propose_diary_note", "propose_predict_market", "propose_trade", "propose_trade_ideas", "reconcile_realized_pnl",
+    // Cycle-2 chat cards (chat-cards.ts): one proposed action row + feed row each.
+    "propose_dca", "propose_rwa_trade", "propose_schedule", "propose_strategy_plan", "propose_twap"];
   assert.deepEqual(
     writes,
     [...venue, ...dbOnlyInThisFile].sort(),
