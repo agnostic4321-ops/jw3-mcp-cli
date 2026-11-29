@@ -43,7 +43,7 @@ import { cmdDecide } from "./commands/decide.js";
 import { cmdDegen, cmdDegenRecord, cmdPaperStats } from "./commands/degen.js";
 import { cmdTtm } from "./commands/ttm.js";
 import { cmdSpikes } from "./commands/spikes.js";
-import { cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdNews, cmdPropose, cmdRisk } from "./commands/extra.js";
+import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdNews, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa } from "./commands/extra.js";
 import { cmdProposeBracket, cmdProposeCloseAll, cmdProposeIdea, cmdProposePredict } from "./commands/propose-cards.js";
 import { cmdFills, cmdPnl } from "./commands/fills.js";
 import { cmdPnlReconcile } from "./commands/pnl-reconcile.js";
@@ -1132,6 +1132,55 @@ export const ROUTES: CliRoute[] = [
         url: g.url,
         pat: g.pat,
       });
+      return;
+    },
+  },
+  {
+    match: (cmd, sub) => cmd === "profile",
+    run: async (cmd, sub, tail) => {
+      const g = globals(tail);
+      await cmdProfile({ json: g.json, url: g.url, pat: g.pat });
+      return;
+    },
+  },
+  // `compare <side> <asset> <usd>`: the side rides the sub slot.
+  {
+    match: (cmd, sub) => cmd === "compare",
+    run: async (cmd, sub, tail) => {
+      const g = globals(tail);
+      const pos = g.rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(scope|hold-days)$/.test(g.rest[i - 1] ?? "")));
+      await cmdCompare(
+        {
+          side: sub,
+          asset: pos[0],
+          usd: pos[1],
+          scope: flagOf(g.rest, "--scope"),
+          holdDays: flagOf(g.rest, "--hold-days"),
+          connectedOnly: g.rest.includes("--connected-only"),
+        },
+        { json: g.json, url: g.url, pat: g.pat },
+      );
+      return;
+    },
+  },
+  // `rwa [query…]`: free words (sub included) are the board search.
+  {
+    match: (cmd, sub) => cmd === "rwa",
+    run: async (cmd, sub, tail) => {
+      const g = globals(tail);
+      const words = [sub ?? "", ...g.rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(cls|ids|sort)$/.test(g.rest[i - 1] ?? "")))];
+      await cmdRwa(
+        { query: words.join(" ").trim(), cls: flagOf(g.rest, "--cls"), ids: flagOf(g.rest, "--ids"), sort: flagOf(g.rest, "--sort") },
+        { json: g.json, url: g.url, pat: g.pat },
+      );
+      return;
+    },
+  },
+  {
+    match: (cmd, sub) => cmd === "propose-card",
+    run: async (cmd, sub, tail) => {
+      const g = globals(tail);
+      await cmdProposeCard({ card: sub, args: flagOf(g.rest, "--args") }, { json: g.json, url: g.url, pat: g.pat });
       return;
     },
   },

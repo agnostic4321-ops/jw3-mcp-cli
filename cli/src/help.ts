@@ -231,10 +231,26 @@ export const COMMANDS: CommandHelp[] = [
     usage: ["jw3 news [--pair BTC] [--source CoinDesk] [--limit 6] [--window-hrs 48] [--json]"],
   },
   {
+    paths: ["profile"],
+    usage: ["jw3 profile [--json]"],
+  },
+  {
+    paths: ["compare"],
+    usage: ["jw3 compare <buy|sell> <asset> <usd> [--scope cex,perps,swap,rwa] [--hold-days 1] [--connected-only] [--json]"],
+  },
+  {
+    paths: ["rwa"],
+    usage: ["jw3 rwa [query…] [--cls stock|etf|metal|preipo] [--ids TSLA,NVDA] [--sort vol|chg|prem] [--json]"],
+  },
+  {
     paths: ["propose"],
     usage: [
       "jw3 propose --pair BTC/USDT --side long --entry … --stop … [--asset BTC] [--venue kucoin] [--size-usd …] [--thesis …] [--timeframe 4h] [--json]",
     ],
+  },
+  {
+    paths: ["propose-card"],
+    usage: [`jw3 propose-card <rwa|twap|dca|schedule|plan> --args '{"asset":"TSLA","side":"buy","amount_usd":100,"rationale":"…"}' [--json]`],
   },
   {
     paths: ["propose-idea", "propose idea"],

@@ -46,6 +46,10 @@ jw3 diary [--day YYYY-MM-DD | --start-day YYYY-MM-DD --end-day YYYY-MM-DD] [--js
 jw3 daily-prep [--dry] [--day YYYY-MM-DD] [--json]
 jw3 risk [--state] [--json]
 jw3 propose --pair BTC/USDT --side long --entry … --stop … [--asset BTC] [--venue kucoin] [--size-usd …] [--thesis …] [--timeframe 4h] [--json]
+jw3 propose-card <rwa|twap|dca|schedule|plan> --args '<card json>' [--json]   # approval card + in-app deep_link, never executes
+jw3 profile [--json]
+jw3 compare <buy|sell> <asset> <usd> [--scope cex,perps,swap,rwa] [--hold-days 1] [--connected-only] [--json]
+jw3 rwa [query…] [--cls stock|etf|metal|preipo] [--ids TSLA,NVDA] [--sort vol|chg|prem] [--json]
 jw3 market --exchange binance --pair BTC/USDT [--json]
 jw3 screener [--exchange binance] [--json]
 jw3 positions [--exchange kucoin] [--pair BTC/USDT] [--watch SEC] [--polls N] [--json] [--json-lines]
