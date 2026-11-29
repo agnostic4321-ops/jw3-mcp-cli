@@ -64,7 +64,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { configDir, resolvePat } from "../config.js";
+import { configDir, maskBearerArgs, resolvePat } from "../config.js";
 import { callTool } from "../mcp.js";
 import { runLive } from "./live.js";
 import {
@@ -1512,7 +1512,8 @@ export async function cmdDaemon(opts: DaemonOpts, deps: DaemonDeps = {}): Promis
     const health = healthNow();
     c.argv = buildChildArgv(c.spec, { allowLive: opts.allowLive, livePermitted: fireGateOpen(health) });
     log(
-      `START ${c.spec.name} (${c.spec.role}) attempt ${c.restarts + 1} — node ${c.argv.join(" ")}` +
+      // Child argv comes from daemon.json `args`: never log a bearer raw (CS-07).
+      `START ${c.spec.name} (${c.spec.role}) attempt ${c.restarts + 1} — node ${maskBearerArgs(c.argv).join(" ")}` +
         `${argvCanFire(c.argv) ? " [LIVE]" : " [dry-run]"}`,
     );
     let proc: ChildProcess;

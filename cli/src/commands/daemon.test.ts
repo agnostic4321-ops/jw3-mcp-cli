@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { makeSandbox } from "../test-fixtures.js";
@@ -1313,6 +1313,46 @@ describe("folded-in supervision mechanics (OQ-08)", () => {
       assert.equal(readDaemonState(statePath)!.ownedOrderIds.length, 2);
     } finally {
       sb.cleanup();
+    }
+  });
+});
+
+describe("daemon START lines mask bearer args (CS-07)", () => {
+  it("never writes a PAT from a child's manifest args to stdout or daemon.log", async () => {
+    const sb = makeSandbox("daemon-mask-");
+    process.exitCode = 0;
+    const lines: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
+    try {
+      const { deps } = daemonDeps({ orders: [], positions: [] });
+      deps.log = (line: string) => { lines.push(line); };
+      const manifest = e2eManifest();
+      manifest.children = [
+        { name: "monitor", role: "monitor", command: "heat", args: ["--pat", "jw3_mcp_SECRETtoken123", "--token=jw3_mcp_OTHERsecret"], live: false, enabled: true },
+      ];
+      const running = cmdDaemon(
+        {
+          manifest, json: false, allowLive: false, flattenOnShutdown: false, once: false,
+          logDir: sb.dir, heartbeatPath: join(sb.dir, "hb.json"), daemonStateDir: sb.dir, localStateDir: sb.dir, pat: "fake-pat",
+        },
+        deps,
+      );
+      await new Promise((r) => setTimeout(r, 60));
+      process.emit("SIGINT");
+      await running;
+      const file = readFileSync(join(sb.dir, "daemon.log"), "utf8");
+      const start = lines.find((l) => l.includes("START monitor"));
+      assert.ok(start, "a START line was logged");
+      assert.match(start!, /--pat \[REDACTED\]/);
+      for (const text of [file, lines.join("\n")]) {
+        assert.equal(text.includes("SECRETtoken123"), false, "the PAT must not reach the log");
+        assert.equal(text.includes("OTHERsecret"), false, "the --token= value must not reach the log");
+      }
+    } finally {
+      console.log = origLog;
+      sb.cleanup();
+      process.exitCode = 0;
     }
   });
 });
