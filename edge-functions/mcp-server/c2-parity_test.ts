@@ -337,13 +337,19 @@ Deno.test("c2: the advanced-card plan gate bites only under enforce", async () =
   assert.equal(shadow.isError, false, shadow.text);
   const enforcedFree = await withPlans("enforce", () => call({ tier: "free" }, "propose_twap", TWAP));
   assert.equal(enforcedFree.isError, true);
-  assert.match(enforcedFree.text, /^blocked: This card needs a paid JW3 plan/);
+  // The app's pat.ts suspends scopes above the tier at resolve, so on main the
+  // scope check refuses first; the plan gate is the second line of defence.
+  assert.match(enforcedFree.text, /^(blocked: This card needs a paid JW3 plan|auth: propose_twap needs the trade:propose scope)/);
   assert.equal(actionWrites(enforcedFree).length, 0);
   const enforcedPro = await withPlans("enforce", () => call({ tier: "pro" }, "propose_twap", TWAP));
   assert.equal(enforcedPro.isError, false, enforcedPro.text);
-  // Free keeps strategies (PLAN_LIMITS.free.strategies) and the RWA card is ungated.
+  // Free harness tokens are read-only under enforce (PLAN_LIMITS.free.patScope = mcp:read):
+  // even the ungated RWA card is refused by the scope, never written.
   const freePlan = await withPlans("enforce", () => call({ tier: "free" }, "propose_rwa_trade", RWA));
-  assert.equal(freePlan.isError, false, freePlan.text);
+  assert.equal(freePlan.isError, true);
+  assert.equal(actionWrites(freePlan).length, 0);
+  const proRwa = await withPlans("enforce", () => call({ tier: "pro" }, "propose_rwa_trade", RWA));
+  assert.equal(proRwa.isError, false, proRwa.text);
 });
 
 Deno.test("c2: mcpRateX multiplies the per-user budget only under enforce", async () => {

@@ -131,4 +131,4 @@ if [ "$#" -eq 0 ]; then
   set -- mcp-server
 fi
 echo "→ supabase functions deploy $* (project $PROJECT_REF)"
-supabase functions deploy --workdir "$STAGE" --project-ref "$PROJECT_REF" -- "$@"
+supabase functions deploy --workdir "$STAGE" --remote="$PROJECT_REF" --use-api --yes -- "$@"
