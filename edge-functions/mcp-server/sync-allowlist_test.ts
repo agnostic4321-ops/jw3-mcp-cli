@@ -27,8 +27,10 @@ const APP_PRESENT = existsSync(`${APP}/supabase/functions/agent-chat`);
 // advanced-order + strategy-plan cards, and arg-validate.ts + tools.ts (the
 // chat's own validateToolArgs, so MCP cards share the chat args contract)
 // with launchpads.ts, which read-tools.ts and tools.ts import.
+// coerce.ts: the app moved the shared number/string coercions there, and
+// rwa.ts + compare-execution.ts import it.
 const ALLOWLIST = [
-  "advanced-orders.ts", "arg-validate.ts", "compare-execution.ts", "jev-gate.ts", "launchpads.ts",
+  "advanced-orders.ts", "arg-validate.ts", "coerce.ts", "compare-execution.ts", "jev-gate.ts", "launchpads.ts",
   "news-brief.ts", "predictions.ts", "read-tools.ts", "rwa.ts", "strategy-plan.ts", "tools.ts", "user-profile.ts",
 ];
 

@@ -48,7 +48,7 @@ find "$ROOT/edge-functions/_shared" -name '*_test.ts' -delete
 # arg-validate.ts + tools.ts ride along for ONE reason: validateToolArgs is the
 # chat's own args contract for the propose_* cards (schema + cross-field
 # rules), so an MCP card is refused exactly where a chat card would be.
-AGENT_CHAT_FILES="read-tools.ts news-brief.ts predictions.ts jev-gate.ts launchpads.ts rwa.ts user-profile.ts compare-execution.ts advanced-orders.ts strategy-plan.ts arg-validate.ts tools.ts"
+AGENT_CHAT_FILES="read-tools.ts news-brief.ts predictions.ts jev-gate.ts launchpads.ts rwa.ts user-profile.ts compare-execution.ts advanced-orders.ts strategy-plan.ts arg-validate.ts tools.ts coerce.ts"
 rm -rf "$ROOT/edge-functions/agent-chat"
 mkdir -p "$ROOT/edge-functions/agent-chat"
 for f in $AGENT_CHAT_FILES; do
