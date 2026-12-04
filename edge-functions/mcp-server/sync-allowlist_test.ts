@@ -70,9 +70,10 @@ Deno.test({
     for (const gone of ["index.ts", "execute.ts", "prompts.ts"]) {
       assert(!names.includes(gone), `agent-chat sync must not vendor ${gone}`);
     }
-    // agent-jobs: only the pure contract advanced-orders.ts imports.
+    // agent-jobs: the pure contract advanced-orders.ts imports, plus the
+    // watch actions MCP create_watch / list_watches / cancel_watch reuse.
     const jobs = [...Deno.readDirSync(`${ROOT}edge-functions/agent-jobs`)].map((e) => e.name).sort();
-    assertEquals(jobs, ["contract.ts"]);
+    assertEquals(jobs, ["contract.ts", "watches.ts"]);
   },
 });
 

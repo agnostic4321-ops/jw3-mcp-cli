@@ -16,6 +16,7 @@ import {
   ANALYZE_MARKET_PARAMETERS,
   ANONYMOUS_METHODS,
   CHAT_CARD_NAMES,
+  WATCH_TOOL_NAMES,
   DEFAULT_TOOL_RATE_LIMIT,
   HARNESS_READ_LIVE_DATUM_PARAMETERS,
   IDEMPOTENCY_KEY_MAX_LEN,
@@ -355,6 +356,14 @@ Deno.test("mcp tools: every tool has a handler branch (no dead tools)", async ()
       const cards = await handlerSource("./chat-cards.ts");
       if (!index.includes("isChatCard(name)") || !cards.includes("export async function handleChatCard")) {
         throw new Error(`${t.name} has no handler (isChatCard → handleChatCard)`);
+      }
+      continue;
+    }
+    if ((WATCH_TOOL_NAMES as readonly string[]).includes(t.name)) {
+      // Market watches: one delegated branch (isWatchTool → watches.ts → agent-jobs handleWatchAction).
+      const w = await handlerSource("./watches.ts");
+      if (!index.includes("isWatchTool(name)") || !w.includes("export async function handleWatchTool") || !w.includes("handleWatchAction")) {
+        throw new Error(`${t.name} has no handler (isWatchTool → handleWatchTool)`);
       }
       continue;
     }

@@ -147,9 +147,9 @@ const APP = "https://www.jw3.ai";
 /* ── registry parity ────────────────────────────────────────────────────── */
 
 /** Chat tools with no MCP surface, on purpose (see tools.ts PROPOSE SURFACE MAP). */
-const CHAT_ONLY = new Set(["propose_watch", "propose_trade_setup"]);
-/** Chat tool → its MCP name where they differ. */
-const MCP_NAME: Record<string, string> = { consult_jev: "analyze_market" };
+const CHAT_ONLY = new Set(["propose_trade_setup"]);
+/** Chat tool → its MCP name where they differ (propose_watch: MCP saves the watch directly, notify-only). */
+const MCP_NAME: Record<string, string> = { consult_jev: "analyze_market", propose_watch: "create_watch" };
 /** agent-chat/index.ts SERVER_TOOLS (server-executed reads). */
 const CHAT_SERVER_READS = ["read_live_datum", "list_connections", "read_venue_balances", "consult_jev", "read_diary_day", "read_risk_limits", "read_news_brief", "get_insights", "read_launchpads", "read_rwa", "read_user_profile", "compare_execution", "read_closed_pnl", "list_fills"];
 

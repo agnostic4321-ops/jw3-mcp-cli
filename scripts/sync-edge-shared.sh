@@ -54,8 +54,9 @@ mkdir -p "$ROOT/edge-functions/agent-chat"
 for f in $AGENT_CHAT_FILES; do
   cp "$SRC/supabase/functions/agent-chat/$f" "$ROOT/edge-functions/agent-chat/$f"
 done
-# agent-jobs: only the pure contract advanced-orders.ts imports (DCA/schedule bounds).
-AGENT_JOBS_FILES="contract.ts"
+# agent-jobs: the pure contract advanced-orders.ts imports (DCA/schedule bounds)
+# and watches.ts (handleWatchAction: MCP create_watch / list_watches / cancel_watch).
+AGENT_JOBS_FILES="contract.ts watches.ts"
 rm -rf "$ROOT/edge-functions/agent-jobs"
 mkdir -p "$ROOT/edge-functions/agent-jobs"
 for f in $AGENT_JOBS_FILES; do

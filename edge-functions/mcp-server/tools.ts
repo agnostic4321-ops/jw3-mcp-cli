@@ -40,9 +40,11 @@
 //      transfer/close_position/reduce_position/move_stop_be/set_exits/
 //      connect/launchpad_action + navigate_trading (parity). CLI
 //      `jw3 propose-card <word>` covers every one of them.
-//   Chat-only (no MCP/CLI surface): propose_watch (the watch is created by
-//      the in-chat approval, a deep link cannot) and propose_trade_setup
-//      (MCP propose_trade writes the same trade_setup card).
+//   propose_watch → MCP create_watch / list_watches / cancel_watch save the
+//      watch directly through agent-jobs handleWatchAction (owner decision
+//      2026-12-05: trade:propose scope, notify-only, never trades).
+//   Chat-only (no MCP/CLI surface): propose_trade_setup (MCP propose_trade
+//      writes the same trade_setup card).
 import { ok } from "../_shared/respond.ts";
 import { fetchWithTimeout } from "../_shared/http.ts";
 import type { AnyClient } from "../_shared/clients.ts";
@@ -83,7 +85,7 @@ import {
 import { proposeRwaTradeTool, READ_RWA_DESCRIPTION, READ_RWA_PARAMETERS } from "../agent-chat/rwa.ts";
 import { READ_USER_PROFILE_DESCRIPTION, READ_USER_PROFILE_PARAMETERS } from "../agent-chat/user-profile.ts";
 import { COMPARE_EXECUTION_DESCRIPTION, COMPARE_EXECUTION_PARAMETERS } from "../agent-chat/compare-execution.ts";
-import { proposeDcaTool, proposeScheduleTool, proposeTwapTool } from "../agent-chat/advanced-orders.ts";
+import { advancedOrderTools, proposeDcaTool, proposeScheduleTool, proposeTwapTool } from "../agent-chat/advanced-orders.ts";
 import { proposeStrategyPlanTool } from "../agent-chat/strategy-plan.ts";
 import { actionTools } from "../agent-chat/tools.ts";
 import { proposeLaunchpadActionTool, READ_LAUNCHPADS_DESCRIPTION, READ_LAUNCHPADS_PARAMETERS } from "../agent-chat/launchpads.ts";
@@ -192,6 +194,62 @@ const chatCardTools = CHAT_CARDS.map(({ def, title }) => ({
     (JEV_REQUIRED_CARDS.has(def.function.name as ChatCardName) ? " JEV-gated: pass jev_verdict from an analyze_market call for this market (a call without one is refused)." : ""),
   inputSchema: cardSchema(def.function.name, def.function.parameters),
 }));
+
+/* ── Market watches (create_watch / list_watches / cancel_watch; handler: ./watches.ts) ── */
+
+type JsonSchema = { properties?: Record<string, unknown>; required?: string[] };
+
+/** propose_watch's own field definitions (by reference), minus the card-only rationale. */
+const CHAT_WATCH = (advancedOrderTools as unknown as Array<{ function: { name: string; parameters: JsonSchema } }>)
+  .find((t) => t.function.name === "propose_watch");
+if (!CHAT_WATCH) throw new Error("mcp-server: propose_watch is missing from agent-chat/advanced-orders.ts");
+const WATCH_PROPS = CHAT_WATCH.function.parameters.properties ?? {};
+
+export const WATCH_TOOL_NAMES = ["create_watch", "list_watches", "cancel_watch"] as const;
+export type WatchToolName = typeof WATCH_TOOL_NAMES[number];
+
+export const WATCH_TOOLS = [
+  {
+    name: "create_watch",
+    title: "Create a market watch",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    description:
+      "NOTIFY-ONLY, NEVER TRADES: save a one-shot watch on a Hyperliquid perps market (price_above / price_below a USD threshold, or funding_flip when the funding sign changes). It fires once and messages the user per their quiet mode, then stops; it expires after `days` (default 7). Same rules as the in-app agent's watch card: the coin must be listed on Hyperliquid (PEPE resolves to kPEPE with the threshold ×1000, explained in `notice`), a price condition that already holds is stored unarmed and fires only after a real cross (`already_met`, `notice`), and the plan caps active watches. Pass idempotency_key to make retries create one watch. Needs the trade:propose scope (PAT).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: WATCH_PROPS.kind,
+        coin: WATCH_PROPS.coin,
+        threshold: WATCH_PROPS.threshold,
+        days: WATCH_PROPS.days,
+        note: WATCH_PROPS.note,
+        locale: { type: "string", description: "Optional UI language for the alert text (en, ru, es, fr, ar, zh)." },
+        idempotency_key: { type: "string", description: "Optional retry key (max 100 chars): the same key returns the watch it already created." },
+      },
+      required: ["kind", "coin"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_watches",
+    title: "List market watches",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    description: "READ-ONLY: the user's active and fired market watches (newest first, up to 50): id, kind, coin, threshold, note, state, armed, created/expires/fired times and the fired value.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "cancel_watch",
+    title: "Cancel a market watch",
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    description: "Cancel one ACTIVE market watch by id (from list_watches). Notify-only: no order exists to cancel. Never consults the plan. Needs the trade:propose scope (PAT).",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string", description: "Watch id (uuid) from list_watches or create_watch." } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+];
 
 /** Shared analyze_market parameters — the same JEV verdict as chat
  *  consult_jev (see agent-chat/jev-gate.ts + agent-chat/tools.ts),
@@ -546,6 +604,7 @@ export const TOOLS = [
     inputSchema: READ_LAUNCHPADS_PARAMETERS,
   },
   ...chatCardTools,
+  ...WATCH_TOOLS,
   {
     name: "get_insights",
     title: "Insights summary",

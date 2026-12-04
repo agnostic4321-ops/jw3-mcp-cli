@@ -116,6 +116,7 @@ import {
 } from "../agent-chat/predictions.ts";
 import { perpsVenueOf } from "../_shared/perps-market.ts";
 import { handleChatCard, isChatCard } from "./chat-cards.ts";
+import { handleWatchTool, isWatchTool } from "./watches.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
 
@@ -1943,6 +1944,13 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           // One-call planning profile (same reader as agent-chat): failed legs
           // are named in `gaps`, never zero.
           return readResult(body.id, "user profile read", await executeUserProfileRead(readDeps));
+        }
+        if (isWatchTool(name)) {
+          // Notify-only market watches through agent-jobs' own handler.
+          return handleWatchTool(
+            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
+            body.id, name, args,
+          );
         }
         if (isChatCard(name)) {
           return handleChatCard(

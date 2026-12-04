@@ -583,7 +583,9 @@ Deno.test("S4a-3: the write-tool registry is exactly the set this file decides o
     // Parity chat cards (chat-cards.ts, same path): proposed rows only, never a venue write.
     "navigate_trading", "propose_bridge", "propose_cancel_order", "propose_close_position", "propose_connect",
     "propose_launchpad_action", "propose_limit_order", "propose_move_stop_be", "propose_reduce_position",
-    "propose_set_exits", "propose_swap", "propose_trade_cex", "propose_trade_perps", "propose_transfer"];
+    "propose_set_exits", "propose_swap", "propose_trade_cex", "propose_trade_perps", "propose_transfer",
+    // Market watches (watches.ts → agent-jobs handleWatchAction): agent_watches rows only, notify-only.
+    "cancel_watch", "create_watch"];
   assert.deepEqual(
     writes,
     [...venue, ...dbOnlyInThisFile].sort(),
