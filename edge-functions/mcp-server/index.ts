@@ -49,6 +49,7 @@ import {
   internalErrorText,
   logServer,
   newCorrelationId,
+  onlyOnchainPerpsVenue,
   scaleRateLimit,
   toolRateLimitFor,
   upstreamErrorText,
@@ -62,6 +63,9 @@ import {
   validateProposalText,
   validateProposeSide,
   validateTokenId,
+  validateMarketVenue,
+  validatePredictionVenue,
+  validateTradeVenue,
   validateVenueSlug,
   validateWalletsCsv,
   type MiniSchema,
@@ -103,6 +107,14 @@ import { plansModeFromEnv, readEntitlements } from "../_shared/entitlements.ts";
 import { executeRwaRead } from "../agent-chat/rwa.ts";
 import { executeUserProfileRead, withOnchainPerps } from "../agent-chat/user-profile.ts";
 import { executeCompareExecution } from "../agent-chat/compare-execution.ts";
+import { executeLaunchpadsRead } from "../agent-chat/launchpads.ts";
+import {
+  fetchHip4MarketGrounding,
+  fetchOpinionMarketGrounding,
+  fetchPolyMarketGrounding,
+  fetchPredictfunMarketGrounding,
+} from "../agent-chat/predictions.ts";
+import { perpsVenueOf } from "../_shared/perps-market.ts";
 import { handleChatCard, isChatCard } from "./chat-cards.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
@@ -398,8 +410,27 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             // per-venue provenance. Matches the shared schema text ("omit
             // to read every active connection").
             if (typeof args.exchange === "string" && args.exchange.trim() !== "") {
+              // An on-chain perps venue (hyperliquid / hl / dydx / dydx-v4 /
+              // aster / pacifica; polymarket for balances) is not a CEX
+              // connection: positions read that venue's on-chain perps
+              // (the same withOnchainPerps reader the unfiltered read
+              // attaches), balances its venue-held funds
+              // (read_venue_balances). connectionId still wins.
+              if (!args.connectionId) {
+                const perpsVenue = perpsVenueOf(args.exchange);
+                if (kind === "positions" && perpsVenue) {
+                  const empty = { kind: "positions", observedAt: new Date().toISOString(), venues: [] };
+                  return readResult(body.id, "positions read", onlyOnchainPerpsVenue(await withOnchainPerps(empty, readDeps), perpsVenue));
+                }
+                const vb = kind === "balances" ? normalizeVenueBalanceFilter(perpsVenue ?? args.exchange) : null;
+                if (vb && vb !== "all") {
+                  return readResult(body.id, "balances read", await executeVenueBalancesRead({ venue: vb }, readDeps));
+                }
+              }
               const venueCheck = validateVenueSlug(args.exchange);
-              if (!venueCheck.ok) return toolError(body.id, `validation: read_live_datum ${kind}: ${venueCheck.error}`);
+              if (!venueCheck.ok) {
+                return toolError(body.id, `validation: read_live_datum ${kind}: ${venueCheck.error} (CEX slug, or an on-chain perps venue: hyperliquid, dydx, aster, pacifica${kind === "balances" ? ", polymarket" : ""})`);
+              }
             }
             const read = await executePositionsBalancesRead(kind, args, readDeps);
             // Unfiltered positions also carry on-chain perps (HL/dYdX/Pacifica),
@@ -408,7 +439,9 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             return readResult(body.id, `${kind} read`, unfiltered ? await withOnchainPerps(read as Record<string, unknown>, readDeps) : read);
           }
           if (kind === "market") {
-            const venueCheck = validateVenueSlug(args.exchange);
+            // CEX slug or on-chain perps venue (aliases hl / dydx-v4 / …);
+            // no venue named = Hyperliquid, exactly like agent-chat.
+            const venueCheck = validateMarketVenue(args.exchange);
             if (!venueCheck.ok) return toolError(body.id, `validation: read_live_datum market: ${venueCheck.error}`);
             const symCheck = validatePairSymbol(args.symbol, "symbol");
             if (!symCheck.ok) return toolError(body.id, `validation: read_live_datum market: ${symCheck.error}`);
@@ -470,8 +503,10 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             // agent-chat). scope=quote needs a market or token selector —
             // validated here to keep the pinned wording.
             const venueRaw = typeof args.venue === "string" ? args.venue.trim().toLowerCase() : "";
-            if (venueRaw !== "" && venueRaw !== "polymarket" && venueRaw !== "opinion" && venueRaw !== "all") {
-              return toolError(body.id, "validation: predictions venue must be polymarket|opinion|all");
+            if (venueRaw !== "") {
+              // The chat's own venue list (agentPredictionVenueIds) + all.
+              const vc = validatePredictionVenue(venueRaw, { allowAll: true });
+              if (!vc.ok) return toolError(body.id, `validation: predictions ${vc.error}`);
             }
             if (args.market_id !== undefined && args.market_id !== null && String(args.market_id).trim() !== "") {
               const mid = validateMarketId(args.market_id);
@@ -542,12 +577,36 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           let snapshot: Record<string, unknown> = snapIn;
           if (!Array.isArray(snapIn.timeframes) || snapIn.timeframes.length === 0) {
             if (family === "prediction") {
-              // No candles in this family: the caller posts a complete
-              // market+brief (prediction) snapshot — forward it as-is instead
-              // of forcing a CEX candle build.
+              // No candles in this family. A caller snapshot.market is
+              // forwarded as before; without one the server grounds the
+              // market itself from the venue proxies, exactly like chat
+              // consult_jev (Polymarket / Opinion / HIP-4 / Predict.fun).
               const hasMarket = snapIn.market != null && typeof snapIn.market === "object";
               if (!hasMarket) {
-                return toolError(body.id, `validation: analyze_market family=${family} needs snapshot.market+brief (prediction)`);
+                const venueCheck = validatePredictionVenue(args.venue ?? args.exchange);
+                if (!venueCheck.ok) return toolError(body.id, `validation: analyze_market family=prediction ${venueCheck.error}`);
+                const symbol = String(args.symbol ?? args.pair ?? "").trim();
+                if (!symbol) {
+                  return toolError(body.id, `validation: analyze_market family=${family} needs snapshot.market+brief (prediction) or venue + symbol (the market id) so the server grounds it`);
+                }
+                const mid = validateMarketId(symbol);
+                if (!mid.ok) return toolError(body.id, `validation: analyze_market: ${mid.error}`);
+                const v = venueCheck.venue;
+                let market: Record<string, unknown>;
+                try {
+                  market = v === "hl-hip4"
+                    ? await fetchHip4MarketGrounding(supaUrl, authHeader, mid.value)
+                    : v === "predictfun"
+                    ? await fetchPredictfunMarketGrounding(supaUrl, authHeader, mid.value, hopHeadersFor(hop, "predictfun-proxy"))
+                    : v === "opinion"
+                    ? await fetchOpinionMarketGrounding(supaUrl, authHeader, mid.value, "", hopHeadersFor(hop, "opinion-proxy"))
+                    : await fetchPolyMarketGrounding(supaUrl, authHeader, mid.value, "", hopHeadersFor(hop, "polymarket-proxy"));
+                } catch (e) {
+                  logServer(corr, "prediction grounding failed:", e instanceof Error ? e.message : e);
+                  return toolError(body.id, "upstream: prediction grounding failed — re-check the market id with read_live_datum kind=predictions scope=quote");
+                }
+                const brief = Array.isArray(snapIn.brief) ? (snapIn.brief as unknown[]).slice(0, 6) : [];
+                snapshot = { market, brief, built_by: "server" };
               }
             } else {
               // Server-built candles: caller passes venue+symbol only
@@ -643,7 +702,9 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           if (!pairCheck.ok) return toolError(body.id, `validation: propose_trade: ${pairCheck.error}`);
           let venueNorm: string | null = null;
           if (typeof args.venue === "string" && args.venue.trim() !== "") {
-            const venueCheck = validateVenueSlug(args.venue);
+            // "CEX slug or perps venue" (the schema's own words): a CEX slug
+            // or an on-chain perps venue from _shared/venues.ts PERPS_VENUES.
+            const venueCheck = validateTradeVenue(args.venue);
             if (!venueCheck.ok) return toolError(body.id, `validation: propose_trade: ${venueCheck.error}`);
             venueNorm = venueCheck.venue;
           }
@@ -948,11 +1009,11 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           if (!jev.ok) {
             return toolError(body.id, "validation: propose_predict_market needs jev_verdict — run analyze_market family=prediction first and cite its verdict");
           }
-          const venueRaw = typeof args.venue === "string" ? args.venue.trim().toLowerCase() : "";
-          const venue = venueRaw === "" ? "polymarket" : venueRaw;
-          if (venue !== "polymarket" && venue !== "opinion") {
-            return toolError(body.id, "validation: propose_predict_market venue must be polymarket|opinion");
+          const venueCheck = validatePredictionVenue(args.venue);
+          if (!venueCheck.ok) {
+            return toolError(body.id, `validation: propose_predict_market ${venueCheck.error}`);
           }
+          const venue = venueCheck.venue;
           let amount: number | null = null;
           if (args.amount !== undefined && args.amount !== null && args.amount !== "") {
             const a = validatePositiveNumber(args.amount, "amount");
@@ -1859,13 +1920,15 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             body.id, args,
           );
         }
-        if (name === "read_rwa" || name === "compare_execution") {
-          // Shared chat readers (agent-chat/rwa.ts, compare-execution.ts):
-          // same args, same payload. Their own validation / "data
-          // unavailable" refusals are safe text and pass through labelled;
-          // anything else stays the generic upstream envelope.
+        if (name === "read_rwa" || name === "compare_execution" || name === "read_launchpads") {
+          // Shared chat readers (agent-chat/rwa.ts, compare-execution.ts,
+          // launchpads.ts): same args, same payload. Their own validation /
+          // "data unavailable" refusals are safe text and pass through
+          // labelled; anything else stays the generic upstream envelope.
           const out = name === "read_rwa"
             ? await executeRwaRead(args, { supaUrl })
+            : name === "read_launchpads"
+            ? await executeLaunchpadsRead(args, { supaUrl, authHeader })
             : await executeCompareExecution(args, readDeps);
           const err = (out as { error?: unknown; code?: unknown; hint?: unknown });
           if (typeof err.error === "string" && (err.code === "validation" || err.error.startsWith("validation:"))) {

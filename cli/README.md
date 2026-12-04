@@ -46,13 +46,18 @@ jw3 diary [--day YYYY-MM-DD | --start-day YYYY-MM-DD --end-day YYYY-MM-DD] [--js
 jw3 daily-prep [--dry] [--day YYYY-MM-DD] [--json]
 jw3 risk [--state] [--json]
 jw3 propose --pair BTC/USDT --side long --entry … --stop … [--asset BTC] [--venue kucoin] [--size-usd …] [--thesis …] [--timeframe 4h] [--json]
-jw3 propose-card <rwa|twap|dca|schedule|plan> --args '<card json>' [--json]   # approval card + in-app deep_link, never executes
+jw3 propose-card <word> --args '<card json>' [--json]   # approval card + in-app deep_link, never executes
+                            word = rwa|twap|dca|schedule|plan|swap|bridge|cex|perps|limit|cancel|transfer|
+                            close|reduce|stop-be|exits|connect|launchpad|chart — the in-app agent's own
+                            card (same schema, same validator); cex|perps also need "jev_verdict" (cite
+                            an analyze_market verdict). The user opens deep_link, reviews and signs.
 jw3 profile [--json]
 jw3 compare <buy|sell> <asset> <usd> [--scope cex,perps,swap,rwa] [--hold-days 1] [--connected-only] [--json]
 jw3 rwa [query…] [--cls stock|etf|metal|preipo] [--ids TSLA,NVDA] [--sort vol|chg|prem] [--json]
-jw3 market --exchange binance --pair BTC/USDT [--json]
+jw3 launchpads [briefing|board|token|calls|<venue:address>] [--stage new|graduating|graduated] [--venue pumpfun] [--min-score 60] [--query "…"] [--limit 10] [--show-risky] [--token <venue:address>] [--json]
+jw3 market [--exchange binance|hyperliquid|dydx|aster|pacifica] --pair BTC/USDT [--json]   # no --exchange = hyperliquid (perps: mark, funding, OI)
 jw3 screener [--exchange binance] [--json]
-jw3 positions [--exchange kucoin] [--pair BTC/USDT] [--watch SEC] [--polls N] [--json] [--json-lines]
+jw3 positions [--exchange kucoin|hyperliquid|dydx|aster|pacifica] [--pair BTC/USDT] [--watch SEC] [--polls N] [--json] [--json-lines]
 jw3 balances [--exchange kucoin] [--venue hyperliquid|aster|dydx|pacifica|polymarket|all] [--json]
 jw3 orders [--exchange kucoin] [--pair BTC/USDT] [--json]
 jw3 order --exchange kucoin --order-id … [--pair …] [--market spot|futures] [--json]

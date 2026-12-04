@@ -78,7 +78,7 @@ describe("jw3 propose-* CLI validation", () => {
       "a prediction without a JEV verdict must be refused — analyze first",
     );
     assert.ok(validateProposePredict({ ...base, side: "maybe" }), "side must be yes|no");
-    assert.ok(validateProposePredict({ ...base, venue: "kalshi" }), "venue must be polymarket|opinion");
+    assert.ok(validateProposePredict({ ...base, venue: "kalshi" }), "venue must be a registry prediction venue");
     assert.ok(validateProposePredict({ ...base, confidence: 2 }), "confidence must be 0..1");
   });
 

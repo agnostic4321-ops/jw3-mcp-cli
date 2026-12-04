@@ -32,11 +32,17 @@
 //      Same gate as chat propose_predict_market.
 //   mcp propose_close_all_positions → proposal-only record, no orders placed
 //      or cancelled. Same as chat propose_close_all_positions.
-//   Chat-only (no MCP/CLI surface): propose_trade_cex/perps/limit/cancel/
-//      reduce/close/move_stop_be/set_exits, propose_swap/bridge/transfer/
-//      connect, navigate_trading. CLI propose-cards covers idea/bracket/
-//      predict/close-all against the MCP tools above; bare `propose`
-//      covers propose_trade.
+//   Chat cards over MCP (chat-cards.ts): the chat's own tool schema by
+//      reference + validateToolArgs, one proposed agent_action_log row with
+//      the chat's action_type, and a deep link to the in-app ticket —
+//      propose_rwa_trade/twap/dca/schedule/strategy_plan (cycle 2) and
+//      propose_swap/bridge/trade_cex/trade_perps/limit_order/cancel_order/
+//      transfer/close_position/reduce_position/move_stop_be/set_exits/
+//      connect/launchpad_action + navigate_trading (parity). CLI
+//      `jw3 propose-card <word>` covers every one of them.
+//   Chat-only (no MCP/CLI surface): propose_watch (the watch is created by
+//      the in-chat approval, a deep link cannot) and propose_trade_setup
+//      (MCP propose_trade writes the same trade_setup card).
 import { ok } from "../_shared/respond.ts";
 import { fetchWithTimeout } from "../_shared/http.ts";
 import type { AnyClient } from "../_shared/clients.ts";
@@ -79,36 +85,112 @@ import { READ_USER_PROFILE_DESCRIPTION, READ_USER_PROFILE_PARAMETERS } from "../
 import { COMPARE_EXECUTION_DESCRIPTION, COMPARE_EXECUTION_PARAMETERS } from "../agent-chat/compare-execution.ts";
 import { proposeDcaTool, proposeScheduleTool, proposeTwapTool } from "../agent-chat/advanced-orders.ts";
 import { proposeStrategyPlanTool } from "../agent-chat/strategy-plan.ts";
+import { actionTools } from "../agent-chat/tools.ts";
+import { proposeLaunchpadActionTool, READ_LAUNCHPADS_DESCRIPTION, READ_LAUNCHPADS_PARAMETERS } from "../agent-chat/launchpads.ts";
+import { agentPredictionVenueIds } from "../agent-chat/predictions.ts";
+// Venue / chain allowlists are DERIVED from the app's shared registries
+// (synced byte-for-byte from jw3_ai), never re-typed here.
+import { CEX_VENUES, PERPS_VENUES } from "../_shared/venues.ts";
+import { PERPS_MARKET_VENUES, perpsVenueOf, type PerpsVenue } from "../_shared/perps-market.ts";
+import { EVM_CHAIN_SLUGS } from "../_shared/chain-table.ts";
 
-/** Cycle-2 approval cards: the chat tool's own schema (same args, by
+type ChatToolDef = { function: { name: string; description: string; parameters: Record<string, unknown> } };
+
+/** The chat's own tool definition by name (agent-chat/tools.ts actionTools). */
+function chatTool(name: string): ChatToolDef {
+  const def = (actionTools as unknown as ChatToolDef[]).find((t) => t.function.name === name);
+  if (!def) throw new Error(`mcp-server: chat tool ${name} is missing from agent-chat/tools.ts`);
+  return def;
+}
+
+/** Approval cards over MCP: the chat tool's own schema (same args, by
  *  reference) behind the MCP approval-card copy. Approving only opens an
- *  in-app ticket the user signs (NEVER_AUTO_EXECUTE in the app). */
-const CHAT_CARDS = [
+ *  in-app ticket the user reviews and signs (every name sits in the app's
+ *  NEVER_AUTO_EXECUTE set). Cycle-2 cards first, then the parity cards
+ *  (agent-chat/tools.ts actionTools) J proposes in chat. */
+const CHAT_CARDS: ReadonlyArray<{ def: ChatToolDef; title: string }> = [
   { def: proposeRwaTradeTool, title: "Propose tokenized-stock trade" },
   { def: proposeTwapTool, title: "Propose TWAP order" },
   { def: proposeDcaTool, title: "Propose recurring buy (DCA)" },
   { def: proposeScheduleTool, title: "Propose scheduled card" },
   { def: proposeStrategyPlanTool, title: "Propose strategy plan" },
-] as const;
+  { def: chatTool("propose_swap"), title: "Propose on-chain swap" },
+  { def: chatTool("propose_bridge"), title: "Propose cross-chain bridge" },
+  { def: chatTool("propose_trade_cex"), title: "Propose CEX order" },
+  { def: chatTool("propose_trade_perps"), title: "Propose perps order" },
+  { def: chatTool("propose_limit_order"), title: "Propose limit order" },
+  { def: chatTool("propose_cancel_order"), title: "Propose order cancel" },
+  { def: chatTool("propose_transfer"), title: "Propose wallet → CEX deposit" },
+  { def: chatTool("propose_close_position"), title: "Propose position close" },
+  { def: chatTool("propose_reduce_position"), title: "Propose position reduce" },
+  { def: chatTool("propose_move_stop_be"), title: "Propose stop to break-even" },
+  { def: chatTool("propose_set_exits"), title: "Propose position exits" },
+  { def: chatTool("propose_connect"), title: "Propose connecting a source" },
+  { def: proposeLaunchpadActionTool as unknown as ChatToolDef, title: "Propose launchpad action" },
+  { def: chatTool("navigate_trading"), title: "Open chart / ticket" },
+];
 
-/** Chat card name -> the agent_action_log.action_type the chat writes for it. */
+/**
+ * Chat card name -> the agent_action_log.action_type the chat writes for it
+ * (mirror of jw3_ai agent-chat/index.ts PROPOSE_ACTION_TYPE, which is not an
+ * export; every value is an existing agent_action_type enum member).
+ */
 export const CHAT_CARD_ACTION_TYPE = {
   propose_rwa_trade: "swap",
   propose_twap: "twap_bot",
   propose_dca: "dca_bot",
   propose_schedule: "advanced_order",
   propose_strategy_plan: "save_strategy",
+  propose_swap: "swap",
+  propose_bridge: "bridge",
+  propose_trade_cex: "trade_cex",
+  propose_trade_perps: "trade_perps",
+  propose_limit_order: "limit_order",
+  propose_cancel_order: "cancel_order",
+  propose_transfer: "transfer",
+  propose_close_position: "close_position",
+  propose_reduce_position: "reduce_position",
+  propose_move_stop_be: "move_stop_be",
+  propose_set_exits: "set_exits",
+  propose_connect: "analytics",
+  propose_launchpad_action: "launchpad_trade",
+  navigate_trading: "navigate",
 } as const;
 export type ChatCardName = keyof typeof CHAT_CARD_ACTION_TYPE;
 export const CHAT_CARD_NAMES = Object.keys(CHAT_CARD_ACTION_TYPE) as ChatCardName[];
+
+/**
+ * Cards the chat hard-gates on a fresh consult_jev verdict (app
+ * agent-chat/index.ts JEV_GATED). MCP has no conversation to remember a
+ * verdict in, so — like propose_predict_market — the caller passes the
+ * analyze_market verdict it is citing as `jev_verdict` (required). The field
+ * is stripped before the chat validator runs and recorded on the Diary row.
+ */
+export const JEV_REQUIRED_CARDS: ReadonlySet<ChatCardName> = new Set<ChatCardName>(["propose_trade_cex", "propose_trade_perps"]);
+
+const JEV_VERDICT_PROPERTY = {
+  type: "string",
+  description: "Required: the analyze_market verdict this card cites (run analyze_market for this market first). Recorded with the card.",
+};
+
+/** The card's MCP inputSchema: the chat object itself, or (JEV cards) the chat object + jev_verdict. */
+function cardSchema(name: string, params: Record<string, unknown>): Record<string, unknown> {
+  if (!JEV_REQUIRED_CARDS.has(name as ChatCardName)) return params;
+  return {
+    ...params,
+    properties: { ...(params.properties as Record<string, unknown>), jev_verdict: JEV_VERDICT_PROPERTY },
+    required: [...((params.required as string[] | undefined) ?? []), "jev_verdict"],
+  };
+}
 
 const chatCardTools = CHAT_CARDS.map(({ def, title }) => ({
   name: def.function.name,
   title,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   description:
-    `APPROVAL CARD ONLY — NEVER auto-executed. ${def.function.description} Recorded as a proposed card; the result carries deep_link, the in-app page where the user reviews, confirms and signs. Never executes, never moves funds. Needs the trade:propose scope (PAT).`,
-  inputSchema: def.function.parameters,
+    `APPROVAL CARD ONLY — NEVER auto-executed. ${def.function.description} Recorded as a proposed card; the result carries deep_link, the in-app page where the user reviews, confirms and signs. Never executes, never moves funds. Needs the trade:propose scope (PAT).` +
+    (JEV_REQUIRED_CARDS.has(def.function.name as ChatCardName) ? " JEV-gated: pass jev_verdict from an analyze_market call for this market (a call without one is refused)." : ""),
+  inputSchema: cardSchema(def.function.name, def.function.parameters),
 }));
 
 /** Shared analyze_market parameters — the same JEV verdict as chat
@@ -159,7 +241,7 @@ export const HARNESS_READ_LIVE_DATUM_PARAMETERS: {
 export const TOOLS = [
   {
     name: "read_live_datum",
-    title: "Read live CEX datum",
+    title: "Read live market / account datum",
     annotations: { readOnlyHint: true, openWorldHint: true },
     description: READ_LIVE_DATUM_DESCRIPTION,
     inputSchema: HARNESS_READ_LIVE_DATUM_PARAMETERS,
@@ -255,11 +337,11 @@ export const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     description: "APPROVAL CARD ONLY — NEVER auto-executed: propose a prediction-market trade for in-app approval. JEV-gated: pass the consult_jev family=prediction verdict (run analyze_market first) — a call without one is refused. Recorded as a proposal trail row. Never executes, never moves funds. Needs the trade:propose scope (PAT).",
     inputSchema: { type: "object", properties: {
-      market_id: { type: "string", description: "Polymarket conditionId or slug, or Opinion market id" },
+      market_id: { type: "string", description: "Exact venue market id from read_live_datum kind=predictions: Polymarket conditionId or slug, Opinion market id, Hyperliquid outcome id (o<outcome> / q<question>), or Predict.fun numeric market id" },
       question: { type: "string", description: "Optional human-readable question, for UI display" },
       side: { type: "string", enum: ["yes", "no"], description: "Outcome to buy" },
-      amount: { type: "number", description: "Optional pUSD amount to spend (must be > 0 when provided)" },
-      venue: { type: "string", enum: ["polymarket", "opinion"], description: "Default polymarket (executable). opinion is proposal-only." },
+      amount: { type: "number", description: "Optional amount to spend in the venue's settlement asset (must be > 0 when provided)" },
+      venue: { type: "string", enum: [...agentPredictionVenueIds()], description: "Default polymarket. The same venues the in-app agent proposes on (agentPredictionVenueIds: Predict.fun only once configured); every listed venue is executable in-app — the card opens the ticket and the user signs." },
       jev_verdict: { type: "string", description: "The consult_jev family=prediction verdict (run analyze_market first) — required" },
       confidence: { type: "number", description: "Optional agreement-weighted conviction 0–1" },
       rationale: { type: "string", description: "Why this market and side now" },
@@ -456,6 +538,13 @@ export const TOOLS = [
     description: COMPARE_EXECUTION_DESCRIPTION,
     inputSchema: COMPARE_EXECUTION_PARAMETERS,
   },
+  {
+    name: "read_launchpads",
+    title: "Read memecoin launchpads",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    description: READ_LAUNCHPADS_DESCRIPTION,
+    inputSchema: READ_LAUNCHPADS_PARAMETERS,
+  },
   ...chatCardTools,
   {
     name: "get_insights",
@@ -509,6 +598,8 @@ export const TOOL_RATE_LIMITS: Record<string, { limit: number; windowSec: number
   // Fan-outs over every book / wallet / venue read the user has.
   compare_execution: { limit: 20, windowSec: 60, bucket: "mcp-server:compare_execution" },
   read_user_profile: { limit: 20, windowSec: 60, bucket: "mcp-server:read_user_profile" },
+  // mode=token fans out to six launchpads reads per call.
+  read_launchpads: { limit: 20, windowSec: 60, bucket: "mcp-server:read_launchpads" },
 };
 
 export function toolRateLimitFor(
@@ -568,21 +659,10 @@ export function dcaDeepLink(g: Record<string, unknown>): string {
 }
 
 /**
- * CEX venue allowlist, mirrored from _shared/venues.ts CEX_VENUES (same
- * ten, same order). Unknown slugs are rejected before any fan-out.
+ * CEX venue allowlist: _shared/venues.ts CEX_VENUES itself (same ten, same
+ * order), never a second copy. Unknown slugs are rejected before any fan-out.
  */
-export const MCP_CEX_VENUES: readonly string[] = [
-  "binance",
-  "bybit",
-  "okx",
-  "kucoin",
-  "gateio",
-  "mexc",
-  "bitget",
-  "bingx",
-  "coinbase",
-  "kraken",
-];
+export const MCP_CEX_VENUES: readonly string[] = CEX_VENUES;
 
 export function validateVenueSlug(raw: unknown): { ok: true; venue: string } | { ok: false; error: string } {
   const v = String(raw ?? "").trim().toLowerCase();
@@ -591,6 +671,127 @@ export function validateVenueSlug(raw: unknown): { ok: true; venue: string } | {
     return { ok: false, error: `unknown venue: ${v.slice(0, 32)}` };
   }
   return { ok: true, venue: v };
+}
+
+/** kind=market with no venue named reads Hyperliquid, exactly like agent-chat. */
+export const DEFAULT_MARKET_VENUE: PerpsVenue = "hyperliquid";
+
+/**
+ * Venue for read_live_datum kind=market: a CEX slug, or an on-chain perps
+ * venue the shared perps reader quotes (_shared/perps-market.ts
+ * PERPS_MARKET_VENUES, with its aliases hl / dydx-v4 / asterdex / …,
+ * canonicalised here). Omitted = hyperliquid (agent-chat default).
+ */
+export function validateMarketVenue(
+  raw: unknown,
+): { ok: true; venue: string; perps: boolean } | { ok: false; error: string } {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (!v) return { ok: true, venue: DEFAULT_MARKET_VENUE, perps: true };
+  if (v.length > 32) return { ok: false, error: `unknown venue: ${v.slice(0, 32)}` };
+  const perps = perpsVenueOf(v);
+  if (perps) return { ok: true, venue: perps, perps: true };
+  if ((MCP_CEX_VENUES as readonly string[]).includes(v)) return { ok: true, venue: v, perps: false };
+  return {
+    ok: false,
+    error: `unknown venue: ${v} (CEX: ${MCP_CEX_VENUES.join(", ")}; perps: ${PERPS_MARKET_VENUES.join(", ")})`,
+  };
+}
+
+/**
+ * Venue a proposal may name (propose_trade "CEX slug or perps venue"): a CEX
+ * slug or one of _shared/venues.ts PERPS_VENUES (aliases canonicalised).
+ */
+export function validateTradeVenue(raw: unknown): { ok: true; venue: string } | { ok: false; error: string } {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (!v) return { ok: false, error: "venue is required" };
+  const canon = perpsVenueOf(v) ?? v;
+  if ((MCP_CEX_VENUES as readonly string[]).includes(canon) || (PERPS_VENUES as readonly string[]).includes(canon)) {
+    return { ok: true, venue: canon };
+  }
+  return { ok: false, error: `unknown venue: ${v.slice(0, 32)} (CEX: ${MCP_CEX_VENUES.join(", ")}; perps: ${PERPS_VENUES.join(", ")})` };
+}
+
+/**
+ * Prediction venues the agent may read and propose on: the SAME list chat
+ * uses (agent-chat/predictions.ts agentPredictionVenueIds — live registry
+ * rows, Predict.fun only once PREDICTFUN_API_KEY is configured). Read per
+ * call, so a secret flip needs no redeploy of this list.
+ */
+export function mcpPredictionVenues(): readonly string[] {
+  return agentPredictionVenueIds();
+}
+
+export function validatePredictionVenue(
+  raw: unknown,
+  opts: { allowAll?: boolean } = {},
+): { ok: true; venue: string } | { ok: false; error: string } {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (!v) return { ok: true, venue: "polymarket" };
+  const offered = mcpPredictionVenues();
+  if ((opts.allowAll && v === "all") || offered.includes(v)) return { ok: true, venue: v };
+  return { ok: false, error: `venue must be ${[...offered, ...(opts.allowAll ? ["all"] : [])].join("|")}` };
+}
+
+/**
+ * Narrow a withOnchainPerps result to ONE perps venue (read_live_datum
+ * positions with exchange=hyperliquid|dydx|aster|pacifica): its positions,
+ * its legs and its gaps only. A failed on-chain read keeps its error (unknown,
+ * never flat). Pure.
+ */
+export function onlyOnchainPerpsVenue(read: Record<string, unknown>, venue: string): Record<string, unknown> {
+  const op = read.onchainPerps as Record<string, unknown> | undefined;
+  if (!op || typeof op !== "object" || "error" in op) return { ...read, venue };
+  const mine = (rows: unknown) => (Array.isArray(rows) ? rows : []).filter((r) => (r as { venue?: unknown })?.venue === venue);
+  const gaps = (Array.isArray(op.gaps) ? op.gaps : []).filter((g) => typeof g === "string" && g.toLowerCase().startsWith(venue));
+  return { ...read, venue, onchainPerps: { ...op, positions: mine(op.positions), venues: mine(op.venues), gaps } };
+}
+
+/** Chains a swap / bridge / transfer card may name: every EVM chain in the
+ *  shared chain table plus the non-EVM rails the swap fn routes. */
+export const MCP_CARD_CHAINS: readonly string[] = [...EVM_CHAIN_SLUGS, "solana", "ton", "tron", "btc"];
+
+/** Token selector on a card: a symbol or a contract/mint address. */
+const CARD_TOKEN_RE = /^[A-Za-z0-9._:$-]{1,128}$/;
+
+/**
+ * Strict reference checks on a chat card's arguments, on top of the chat's
+ * own validateToolArgs (which leaves exchange/chain/token as free strings):
+ * every venue, chain, pair and token a card names must be one JW3 supports
+ * and well-formed. Returns the first problem, or null. Pure.
+ */
+export function cardRefError(name: string, args: Record<string, unknown>): string | null {
+  const present = (v: unknown) => v !== undefined && v !== null && !(typeof v === "string" && v.trim() === "");
+  for (const key of ["exchange", "dest_exchange"]) {
+    if (!present(args[key])) continue;
+    const vc = validateVenueSlug(args[key]);
+    if (!vc.ok) return `${name}.${key}: ${vc.error} (CEX: ${MCP_CEX_VENUES.join(", ")})`;
+  }
+  // venue on limit/perps/twap cards is enum-checked by the chat schema; on
+  // close/reduce it is the cex|perps family enum.
+  for (const key of ["chain", "to_chain", "from_chain", "source_wallet_chain"]) {
+    if (!present(args[key])) continue;
+    const c = String(args[key]).trim().toLowerCase();
+    const canon = c === "bitcoin" ? "btc" : c;
+    if (!(MCP_CARD_CHAINS as readonly string[]).includes(canon)) {
+      return `${name}.${key}: unknown chain ${c.slice(0, 32)} (supported: ${MCP_CARD_CHAINS.join(", ")})`;
+    }
+  }
+  for (const key of ["pair", "symbol"]) {
+    if (!present(args[key])) continue;
+    const pc = validatePairSymbol(args[key], key);
+    if (!pc.ok) return `${name}.${key}: ${pc.error}`;
+  }
+  if (name !== "propose_launchpad_action" && present(args.market) && !["spot", "futures", "linear"].includes(String(args.market))) {
+    const pc = validatePairSymbol(args.market, "market");
+    if (!pc.ok) return `${name}.market: ${pc.error}`;
+  }
+  for (const key of ["from_token", "to_token", "asset"]) {
+    if (!present(args[key])) continue;
+    if (typeof args[key] !== "string" || !CARD_TOKEN_RE.test(String(args[key]).trim())) {
+      return `${name}.${key} has bad shape (a symbol or address, 1..128 chars)`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -711,9 +912,17 @@ export function validateArgsAgainstSchema(
   if (loose.type !== undefined && loose.type !== "object") return "schema mismatch";
   const props = (loose.properties ?? {}) as Record<string, unknown>;
   const required = Array.isArray(loose.required) ? loose.required : [];
+  // JSON-schema `type` may be a list (the chat cards use ["string","null"]
+  // for "required, null on a market order"): null satisfies a required
+  // field only when the property's type list names "null".
+  const typesOf = (rule: unknown): string[] => {
+    const t = (rule ?? {}) as { type?: unknown };
+    return t.type === undefined ? [] : Array.isArray(t.type) ? t.type.map(String) : [String(t.type)];
+  };
   for (const key of required) {
     if (typeof key !== "string") continue;
-    if (args[key] === undefined || args[key] === null) return `missing required field: ${key}`;
+    if (args[key] === undefined) return `missing required field: ${key}`;
+    if (args[key] === null && !typesOf(props[key]).includes("null")) return `missing required field: ${key}`;
   }
   if (loose.additionalProperties === false) {
     for (const key of Object.keys(args)) {
@@ -724,12 +933,11 @@ export function validateArgsAgainstSchema(
     const v = args[key];
     if (v === undefined || v === null) continue;
     const rule = (rawRule ?? {}) as Record<string, unknown>;
-    if (rule.type !== undefined) {
-      const want = String(rule.type);
+    const wants = typesOf(rule);
+    if (wants.length > 0) {
       const got = schemaTypeOf(v);
-      const match = want === got || (want === "number" && got === "integer") ||
-        (want === "integer" && got === "integer");
-      if (!match) return `${key} must be a ${want}`;
+      const match = wants.some((want) => want === got || (want === "number" && got === "integer"));
+      if (!match) return `${key} must be a ${wants.filter((w) => w !== "null").join(" or ")}`;
     }
     if (Array.isArray(rule.enum) && !(rule.enum as unknown[]).includes(v as unknown)) {
       return `${key} has an unsupported value`;

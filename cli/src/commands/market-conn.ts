@@ -50,7 +50,25 @@ export function resolveReadTargets(rows: Conn[], exchange?: string): CexReadTarg
 export function noTargetsError(exchange?: string): string {
   return exchange
     ? `No connection for ${exchange} — connect it in-app first.`
-    : "No CEX connections — connect one in-app first.";
+    : "No CEX connections — connect one in-app first (on-chain perps: --exchange hyperliquid|dydx|aster|pacifica).";
+}
+
+/**
+ * On-chain perps venue words → canonical venue: the same alias table the
+ * server reads with (jw3_ai _shared/perps-market.ts VENUE_ALIASES; the
+ * parity test pins the two). A perps venue is not a CEX connection, so the
+ * CEX pre-check never applies to it — the server reads the venue itself.
+ */
+export const PERPS_VENUE_ALIASES: Readonly<Record<string, string>> = {
+  hyperliquid: "hyperliquid", hl: "hyperliquid", "hyperliquid-perps": "hyperliquid",
+  dydx: "dydx", "dydx-v4": "dydx", dydxv4: "dydx", "dydx-perps": "dydx",
+  aster: "aster", asterdex: "aster", "aster-perps": "aster",
+  pacifica: "pacifica", "pacifica-perps": "pacifica",
+};
+
+export function perpsVenueOf(exchange?: string): string | null {
+  const k = String(exchange ?? "").trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(PERPS_VENUE_ALIASES, k) ? PERPS_VENUE_ALIASES[k]! : null;
 }
 
 export function needPat(flag?: string): string | null {

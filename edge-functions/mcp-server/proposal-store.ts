@@ -28,7 +28,11 @@ import type { ToolCtx } from "./tools.ts";
 export type ProposalKind =
   | "trade_setup" | "trade_ideas" | "bracket"
   // Cycle-2 chat cards (chat-cards.ts): the same action_type the chat writes.
-  | "swap" | "twap_bot" | "dca_bot" | "advanced_order" | "save_strategy";
+  | "swap" | "twap_bot" | "dca_bot" | "advanced_order" | "save_strategy"
+  // Parity cards (chat-cards.ts): agent-chat PROPOSE_ACTION_TYPE values.
+  | "bridge" | "trade_cex" | "trade_perps" | "limit_order" | "cancel_order" | "transfer"
+  | "close_position" | "reduce_position" | "move_stop_be" | "set_exits" | "analytics"
+  | "launchpad_trade" | "navigate";
 
 /**
  * The `params` payload of one action row. `tool` + `args` are the pinned

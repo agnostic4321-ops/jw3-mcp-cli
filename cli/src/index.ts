@@ -43,7 +43,7 @@ import { cmdDecide } from "./commands/decide.js";
 import { cmdDegen, cmdDegenRecord, cmdPaperStats } from "./commands/degen.js";
 import { cmdTtm } from "./commands/ttm.js";
 import { cmdSpikes } from "./commands/spikes.js";
-import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdNews, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa } from "./commands/extra.js";
+import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdLaunchpads, cmdNews, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa } from "./commands/extra.js";
 import { cmdProposeBracket, cmdProposeCloseAll, cmdProposeIdea, cmdProposePredict } from "./commands/propose-cards.js";
 import { cmdFills, cmdPnl } from "./commands/fills.js";
 import { cmdPnlReconcile } from "./commands/pnl-reconcile.js";
@@ -1171,6 +1171,27 @@ export const ROUTES: CliRoute[] = [
       const words = [sub ?? "", ...g.rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(cls|ids|sort)$/.test(g.rest[i - 1] ?? "")))];
       await cmdRwa(
         { query: words.join(" ").trim(), cls: flagOf(g.rest, "--cls"), ids: flagOf(g.rest, "--ids"), sort: flagOf(g.rest, "--sort") },
+        { json: g.json, url: g.url, pat: g.pat },
+      );
+      return;
+    },
+  },
+  // `launchpads [briefing|board|token|calls|<venue:address>]`: the mode rides the sub slot.
+  {
+    match: (cmd, sub) => cmd === "launchpads",
+    run: async (cmd, sub, tail) => {
+      const g = globals(tail);
+      await cmdLaunchpads(
+        {
+          mode: sub,
+          stage: flagOf(g.rest, "--stage"),
+          venue: flagOf(g.rest, "--venue"),
+          minScore: flagOf(g.rest, "--min-score"),
+          query: flagOf(g.rest, "--query"),
+          limit: flagOf(g.rest, "--limit"),
+          showRisky: g.rest.includes("--show-risky"),
+          token: flagOf(g.rest, "--token"),
+        },
         { json: g.json, url: g.url, pat: g.pat },
       );
       return;

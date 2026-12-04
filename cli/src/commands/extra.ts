@@ -6,7 +6,7 @@
  * One module per command under ./extra/; this barrel preserves the
  * `./commands/extra.js` import path for index.ts.
  */
-export { cmdCompare, cmdProfile, cmdRwa, compareParams, rwaParams } from "./extra/c2-reads.js";
+export { cmdCompare, cmdLaunchpads, cmdProfile, cmdRwa, compareParams, launchpadsParams, rwaParams } from "./extra/c2-reads.js";
 export { cmdConnections } from "./extra/connections.js";
 export { cmdDailyPrep, dailyPrepParams } from "./extra/daily-prep.js";
 export { cmdDiary } from "./extra/diary.js";

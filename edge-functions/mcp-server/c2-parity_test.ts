@@ -166,7 +166,8 @@ Deno.test("c2: new tools reuse the chat schemas by reference", () => {
   assert.equal(byName("read_user_profile").inputSchema, READ_USER_PROFILE_PARAMETERS);
   assert.equal(byName("compare_execution").inputSchema, COMPARE_EXECUTION_PARAMETERS);
   const cards = [proposeRwaTradeTool, proposeTwapTool, proposeDcaTool, proposeScheduleTool, proposeStrategyPlanTool];
-  assert.deepEqual(cards.map((c) => c.function.name).sort(), [...CHAT_CARD_NAMES].sort());
+  // The cycle-2 subset of the card registry (parity cards: parity_test.ts).
+  for (const c of cards) assert.ok((CHAT_CARD_NAMES as string[]).includes(c.function.name), c.function.name);
   for (const c of cards) {
     const t = byName(c.function.name);
     assert.equal(t.inputSchema, c.function.parameters, `${c.function.name} schema must be the chat object`);

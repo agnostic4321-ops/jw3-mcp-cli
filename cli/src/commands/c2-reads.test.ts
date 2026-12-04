@@ -62,7 +62,7 @@ describe("propose-card (cycle-2 approval cards)", () => {
     }
   });
   it("refuses unknown cards and non-object args before any call", () => {
-    for (const [w, a] of [["swap", "{}"], ["twap", undefined], ["twap", "nope"], ["twap", "[1]"], [undefined, "{}"]] as const) {
+    for (const [w, a] of [["withdraw", "{}"], ["twap", undefined], ["twap", "nope"], ["twap", "[1]"], [undefined, "{}"]] as const) {
       assert.ok("error" in cardCall(w, a), `${w} ${a}`);
     }
     const r = runCli(["propose-card", "twap", "--args", "[]"]);

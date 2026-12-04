@@ -243,6 +243,10 @@ export const COMMANDS: CommandHelp[] = [
     usage: ["jw3 rwa [query…] [--cls stock|etf|metal|preipo] [--ids TSLA,NVDA] [--sort vol|chg|prem] [--json]"],
   },
   {
+    paths: ["launchpads"],
+    usage: ["jw3 launchpads [briefing|board|token|calls|<venue:address>] [--stage new|graduating|graduated] [--venue pumpfun] [--min-score 60] [--query \"…\"] [--limit 10] [--show-risky] [--token <venue:address>] [--json]"],
+  },
+  {
     paths: ["propose"],
     usage: [
       "jw3 propose --pair BTC/USDT --side long --entry … --stop … [--asset BTC] [--venue kucoin] [--size-usd …] [--thesis …] [--timeframe 4h] [--json]",
@@ -250,7 +254,9 @@ export const COMMANDS: CommandHelp[] = [
   },
   {
     paths: ["propose-card"],
-    usage: [`jw3 propose-card <rwa|twap|dca|schedule|plan> --args '{"asset":"TSLA","side":"buy","amount_usd":100,"rationale":"…"}' [--json]`],
+    usage: [
+      `jw3 propose-card <rwa|twap|dca|schedule|plan|swap|bridge|cex|perps|limit|cancel|transfer|close|reduce|stop-be|exits|connect|launchpad|chart> --args '{"asset":"TSLA","side":"buy","amount_usd":100,"rationale":"…"}' [--json]`,
+    ],
   },
   {
     paths: ["propose-idea", "propose idea"],
@@ -267,7 +273,7 @@ export const COMMANDS: CommandHelp[] = [
   {
     paths: ["propose-predict", "propose predict"],
     usage: [
-      `jw3 propose-predict --market-id <id> --side yes --jev-verdict "…" --rationale "…" [--json]`,
+      `jw3 propose-predict --market-id <id> --side yes --jev-verdict "…" --rationale "…" [--venue polymarket|opinion|hl-hip4|predictfun] [--json]`,
     ],
   },
   {
@@ -276,7 +282,7 @@ export const COMMANDS: CommandHelp[] = [
   },
   {
     paths: ["market"],
-    usage: ["jw3 market --exchange binance --pair BTC/USDT [--json]"],
+    usage: ["jw3 market [--exchange binance|hyperliquid|dydx|aster|pacifica] --pair BTC/USDT [--json]   # no --exchange = hyperliquid"],
   },
   {
     paths: ["screener"],
@@ -284,7 +290,7 @@ export const COMMANDS: CommandHelp[] = [
   },
   {
     paths: ["positions"],
-    usage: ["jw3 positions [--exchange kucoin] [--pair BTC/USDT] [--watch SEC] [--polls N] [--json] [--json-lines]"],
+    usage: ["jw3 positions [--exchange kucoin|hyperliquid|dydx|aster|pacifica] [--pair BTC/USDT] [--watch SEC] [--polls N] [--json] [--json-lines]"],
   },
   {
     paths: ["balances"],

@@ -6,7 +6,7 @@
 import { resolvePat } from "../config.js";
 import { McpError, callTool } from "../mcp.js";
 import { clearConnSession, connSessionKey, getConnSession, setConnSession } from "../cache.js";
-import { listConnections, pickConnection, resolveReadTargets, noTargetsError, needPat, fail } from "./market-conn.js";
+import { listConnections, pickConnection, resolveReadTargets, noTargetsError, needPat, fail, perpsVenueOf } from "./market-conn.js";
 import type { Conn } from "./market-conn.js";
 import { validateWatchSec, validatePolls, collectRows, filterPositions, formatPositionLine, normalizeVenueFlag, printVenueBalances } from "./market-format.js";
 import type {  } from "./market-format.js";
@@ -15,6 +15,7 @@ export * from "./market-conn.js";
 export * from "./market-format.js";
 
 export async function cmdMarket(opts: {
+  /** CEX slug or on-chain perps venue (hyperliquid|hl|dydx|aster|pacifica); "" = hyperliquid (server default, same as the in-app agent). */
   exchange: string;
   pair: string;
   json: boolean;
@@ -23,15 +24,15 @@ export async function cmdMarket(opts: {
 }): Promise<void> {
   const pat = needPat(opts.pat);
   if (!pat) return;
-  if (!opts.exchange || !opts.pair) {
-    console.error("Usage: jw3 market --exchange binance --pair BTC/USDT [--json]");
+  if (!opts.pair) {
+    console.error("Usage: jw3 market [--exchange binance|hyperliquid|dydx|aster|pacifica] --pair BTC/USDT [--json]  (no --exchange = hyperliquid)");
     process.exitCode = 2;
     return;
   }
   try {
     const out = await callTool(
       "read_live_datum",
-      { kind: "market", exchange: opts.exchange, symbol: opts.pair },
+      { kind: "market", ...(opts.exchange ? { exchange: opts.exchange } : {}), symbol: opts.pair },
       pat,
       opts.url,
     );
@@ -144,16 +145,20 @@ export async function cmdPositions(opts: {
   // Friendly pre-check only — the fan-out itself is one server call (the
   // server answers the {kind, observedAt, venues:[...]} envelope with a
   // per-connection status). Never narrow to pool[0] client-side.
-  try {
-    const rows = await (deps?.list ?? listConnections)(pat, opts.url);
-    if (resolveReadTargets(rows, opts.exchange).length === 0) {
-      console.error(noTargetsError(opts.exchange));
-      process.exitCode = 1;
+  // An on-chain perps venue (--exchange hyperliquid|hl|dydx|aster|pacifica)
+  // is read by the server from the user's linked wallets: no CEX pre-check.
+  if (!perpsVenueOf(opts.exchange)) {
+    try {
+      const rows = await (deps?.list ?? listConnections)(pat, opts.url);
+      if (resolveReadTargets(rows, opts.exchange).length === 0) {
+        console.error(noTargetsError(opts.exchange));
+        process.exitCode = 1;
+        return;
+      }
+    } catch (e) {
+      fail(e);
       return;
     }
-  } catch (e) {
-    fail(e);
-    return;
   }
   const readArgs: Record<string, unknown> = {
     kind: "positions",
@@ -287,8 +292,10 @@ export async function cmdBalances(opts: {
     return;
   }
   try {
-    const rows = await (deps?.list ?? listConnections)(pat, opts.url);
-    if (resolveReadTargets(rows, opts.exchange).length === 0) {
+    // A perps venue in --exchange reads its venue-held funds server-side
+    // (same as --venue): no CEX pre-check.
+    const rows = perpsVenueOf(opts.exchange) ? null : await (deps?.list ?? listConnections)(pat, opts.url);
+    if (rows && resolveReadTargets(rows, opts.exchange).length === 0) {
       console.error(noTargetsError(opts.exchange));
       process.exitCode = 1;
       return;

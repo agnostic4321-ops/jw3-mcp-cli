@@ -17,7 +17,7 @@ import { parseTpLegsFlag } from "./trade.js";
 export const PROPOSE_CARDS_USAGE = `Usage:
   jw3 propose-idea --pair BTC/USDT --side buy --entry … --stop … --target 70000[:0.5],75000 --thesis "…" [--asset BTC] [--venue kucoin] [--exchange kucoin] [--timeframe 4h] [--size-usd …] [--jev-verdict …] [--rationale "…"] [--json]
   jw3 propose-bracket --exchange kucoin --pair BTC/USDT --side buy --entry-type market|limit [--entry-price …] --amount … --stop … --tp 70000:50,75000:50 [--fee-usd …] --rationale "…" [--json]
-  jw3 propose-predict --market-id <id> --side yes|no --jev-verdict "…" --rationale "…" [--question "…"] [--amount …] [--venue polymarket|opinion] [--confidence 0..1] [--json]
+  jw3 propose-predict --market-id <id> --side yes|no --jev-verdict "…" --rationale "…" [--question "…"] [--amount …] [--venue polymarket|opinion|hl-hip4|predictfun] [--confidence 0..1] [--json]
   jw3 propose-close-all --rationale "…" [--exchange kucoin] [--pair BTC/USDT] [--order-type market|limit] [--limit-price …] [--json]`;
 
 /** One idea's target leg after CLI parsing (price + optional 0..1 weight). */
@@ -263,18 +263,26 @@ export type ProposePredictArgs = {
   confidence?: number;
 };
 
+/**
+ * Prediction venues the in-app agent proposes on (jw3_ai
+ * _shared/prediction-venue-contract.ts PREDICTION_VENUE_IDS, same order).
+ * The server narrows further to the venues live right now (Predict.fun only
+ * once configured) and refuses the rest.
+ */
+export const PREDICTION_VENUE_IDS = ["polymarket", "opinion", "hl-hip4", "predictfun"] as const;
+
 /** Pure validation so bad prediction cards fail before any network call. */
 export function validateProposePredict(a: ProposePredictArgs): string | null {
-  if (!a.marketId) return "market-id required (Polymarket conditionId/slug or Opinion market id)";
+  if (!a.marketId) return "market-id required (Polymarket conditionId/slug, Opinion market id, Hyperliquid outcome id o<n>/q<n> or Predict.fun market id)";
   if (!["yes", "no"].includes(a.side.toLowerCase())) return "side must be yes|no";
   if (!a.jevVerdict) {
     return "jev-verdict required — run `jw3 analyze prediction <id>` first and cite its verdict";
   }
   if (!a.rationale) return "rationale required (why this market and side now)";
-  if (a.venue !== undefined && !["polymarket", "opinion"].includes(a.venue.toLowerCase())) {
-    return "venue must be polymarket|opinion";
+  if (a.venue !== undefined && !(PREDICTION_VENUE_IDS as readonly string[]).includes(a.venue.toLowerCase())) {
+    return `venue must be ${PREDICTION_VENUE_IDS.join("|")}`;
   }
-  if (a.amount !== undefined && posNum(a.amount) === null) return "amount must be > 0 pUSD when provided";
+  if (a.amount !== undefined && posNum(a.amount) === null) return "amount must be > 0 (venue settlement asset) when provided";
   if (a.confidence !== undefined && (!Number.isFinite(a.confidence) || a.confidence < 0 || a.confidence > 1)) {
     return "confidence must be 0..1 when provided";
   }
