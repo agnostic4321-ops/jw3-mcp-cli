@@ -1,0 +1,17 @@
+# Changelog — @jw3/cli
+
+## 0.2.0 — 2026-12-05
+
+Parity with the in-app agent (J). Requires the matching `mcp-server` deploy.
+
+- `jw3 watch create|list|cancel`: one-shot Hyperliquid market watches (price above / below, funding flip) through MCP `create_watch` / `list_watches` / `cancel_watch`. Notify-only, never trades; same rules as the in-app watch card (coin must be listed on Hyperliquid, k-markets ×1000, an already-met condition is stored unarmed, plan caps active watches). Create/cancel need the `trade:propose` scope.
+- `jw3 propose-card` covers every approval card J proposes: `swap`, `bridge`, `cex`, `perps`, `limit`, `cancel`, `transfer`, `close`, `reduce`, `stop-be`, `exits`, `connect`, `launchpad`, `chart` (plus `rwa`, `twap`, `dca`, `schedule`, `plan`). Cards only: the user opens the deep link, reviews and signs in-app. `cex` / `perps` need a cited `jev_verdict`.
+- `jw3 launchpads [briefing|board|token|calls|<venue:address>]` (MCP `read_launchpads`).
+- `jw3 market`: `--exchange` accepts on-chain perps venues (hyperliquid / hl, dydx, aster, pacifica) and is optional (default hyperliquid).
+- `jw3 positions` / `jw3 balances`: `--exchange` accepts a perps venue (reads that venue from your linked wallets, no CEX connection needed).
+- `jw3 propose-predict --venue` accepts polymarket, opinion, hl-hip4, predictfun (the server offers the venues live right now).
+- Fix: `jw3 propose-card toString` (any prototype name) is refused instead of calling a bogus tool.
+
+## 0.1.0
+
+First public release.

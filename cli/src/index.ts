@@ -43,7 +43,7 @@ import { cmdDecide } from "./commands/decide.js";
 import { cmdDegen, cmdDegenRecord, cmdPaperStats } from "./commands/degen.js";
 import { cmdTtm } from "./commands/ttm.js";
 import { cmdSpikes } from "./commands/spikes.js";
-import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdLaunchpads, cmdNews, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa } from "./commands/extra.js";
+import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdLaunchpads, cmdNews, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa, cmdWatch } from "./commands/extra.js";
 import { cmdProposeBracket, cmdProposeCloseAll, cmdProposeIdea, cmdProposePredict } from "./commands/propose-cards.js";
 import { cmdFills, cmdPnl } from "./commands/fills.js";
 import { cmdPnlReconcile } from "./commands/pnl-reconcile.js";
@@ -82,9 +82,9 @@ import { helpFor, renderHelp } from "./help.js";
 function cliVersion(): string {
   try {
     const doc = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: unknown };
-    return typeof doc.version === "string" && doc.version ? doc.version : "0.1.0";
+    return typeof doc.version === "string" && doc.version ? doc.version : "0.2.0";
   } catch {
-    return "0.1.0";
+    return "0.2.0";
   }
 }
 
@@ -1171,6 +1171,31 @@ export const ROUTES: CliRoute[] = [
       const words = [sub ?? "", ...g.rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && /^--(cls|ids|sort)$/.test(g.rest[i - 1] ?? "")))];
       await cmdRwa(
         { query: words.join(" ").trim(), cls: flagOf(g.rest, "--cls"), ids: flagOf(g.rest, "--ids"), sort: flagOf(g.rest, "--sort") },
+        { json: g.json, url: g.url, pat: g.pat },
+      );
+      return;
+    },
+  },
+  // `watch create|list|cancel <id>`: notify-only market watches (create_watch / list_watches / cancel_watch).
+  {
+    match: (cmd, sub) => cmd === "watch",
+    run: async (cmd, sub, tail) => {
+      const g = globals(tail);
+      const VALUED = /^--(coin|above|below|days|note|locale|key)$/;
+      const pos = g.rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && VALUED.test(g.rest[i - 1] ?? "")));
+      await cmdWatch(
+        {
+          sub,
+          id: pos[0],
+          coin: flagOf(g.rest, "--coin"),
+          above: flagOf(g.rest, "--above"),
+          below: flagOf(g.rest, "--below"),
+          fundingFlip: g.rest.includes("--funding-flip"),
+          days: flagOf(g.rest, "--days"),
+          note: flagOf(g.rest, "--note"),
+          locale: flagOf(g.rest, "--locale"),
+          key: flagOf(g.rest, "--key"),
+        },
         { json: g.json, url: g.url, pat: g.pat },
       );
       return;

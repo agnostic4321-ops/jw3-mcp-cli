@@ -1,4 +1,4 @@
-# @jw3/cli — JW3.ai command line (v0.1.0)
+# @jw3/cli — JW3.ai command line (v0.2.0)
 
 Thin wrapper over the `mcp-server` JSON-RPC surface. Read-only by
 default; `propose` queues Diary setups for in-app approve-and-sign,
@@ -54,6 +54,11 @@ jw3 propose-card <word> --args '<card json>' [--json]   # approval card + in-app
 jw3 profile [--json]
 jw3 compare <buy|sell> <asset> <usd> [--scope cex,perps,swap,rwa] [--hold-days 1] [--connected-only] [--json]
 jw3 rwa [query…] [--cls stock|etf|metal|preipo] [--ids TSLA,NVDA] [--sort vol|chg|prem] [--json]
+jw3 watch create --coin ETH (--above PRICE | --below PRICE | --funding-flip) [--days 7] [--note "…"] [--locale en] [--key RETRY_KEY] [--json]
+                            # one-shot Hyperliquid watch, NOTIFY-ONLY (never trades); same rules as the
+                            # in-app agent's watch (coin must be on HL, already-met = unarmed, plan cap)
+jw3 watch list [--json]
+jw3 watch cancel <watch-id> [--json]
 jw3 launchpads [briefing|board|token|calls|<venue:address>] [--stage new|graduating|graduated] [--venue pumpfun] [--min-score 60] [--query "…"] [--limit 10] [--show-risky] [--token <venue:address>] [--json]
 jw3 market [--exchange binance|hyperliquid|dydx|aster|pacifica] --pair BTC/USDT [--json]   # no --exchange = hyperliquid (perps: mark, funding, OI)
 jw3 screener [--exchange binance] [--json]

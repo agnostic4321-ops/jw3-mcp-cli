@@ -243,6 +243,14 @@ export const COMMANDS: CommandHelp[] = [
     usage: ["jw3 rwa [query…] [--cls stock|etf|metal|preipo] [--ids TSLA,NVDA] [--sort vol|chg|prem] [--json]"],
   },
   {
+    paths: ["watch", "watch create", "watch list", "watch cancel"],
+    usage: [
+      `jw3 watch create --coin ETH (--above PRICE | --below PRICE | --funding-flip) [--days 7] [--note "…"] [--locale en] [--key RETRY_KEY] [--json]   # notify-only, never trades`,
+      "jw3 watch list [--json]",
+      "jw3 watch cancel <watch-id> [--json]",
+    ],
+  },
+  {
     paths: ["launchpads"],
     usage: ["jw3 launchpads [briefing|board|token|calls|<venue:address>] [--stage new|graduating|graduated] [--venue pumpfun] [--min-score 60] [--query \"…\"] [--limit 10] [--show-risky] [--token <venue:address>] [--json]"],
   },
