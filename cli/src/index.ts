@@ -4,7 +4,7 @@
  * surface. Read-only by default; proposals go to the Diary for in-app
  * approve-and-sign. Never executes, never touches keys.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cmdAuth } from "./commands/auth.js";
@@ -1787,6 +1787,10 @@ async function main(): Promise<void> {
     console.log(HELP);
     return;
   }
+  if (cmd === "--version" || cmd === "-v" || cmd === "version") {
+    console.log(cliVersion());
+    return;
+  }
   if (wantsHelp) {
     const usage = helpFor([cmd, sub, ...tail]);
     if (usage) {
@@ -1815,4 +1819,13 @@ async function main(): Promise<void> {
 // here to pin the command registry against the dispatch table; importing
 // must never execute a command.
 const entry = process.argv[1];
-if (entry !== undefined && resolve(entry) === fileURLToPath(import.meta.url)) void main();
+// realpath: a global npm install runs us through a bin SYMLINK
+// (…/bin/jw3 -> …/@jw3/cli/dist/index.js); comparing the unresolved path
+// made every installed `jw3` command exit silently.
+function isEntry(e: string | undefined): boolean {
+  if (e === undefined) return false;
+  const self = fileURLToPath(import.meta.url);
+  if (resolve(e) === self) return true;
+  try { return realpathSync(e) === realpathSync(self); } catch { return false; }
+}
+if (isEntry(entry)) void main();
