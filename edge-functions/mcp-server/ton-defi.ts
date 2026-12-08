@@ -328,6 +328,11 @@ export async function handleTonDefiCard(
   if (name === "propose_ton_liquidity" && action === "add") cardArgs.side = args.side ?? "both";
   if (name === "propose_ton_farm" && action === "stake") cardArgs.amount = args.amount ?? "max";
   const kind = TON_DEFI_ACTION_TYPE[action];
+  // The app opens the STON.fi sheet on this pool from ?ton_pool=&ton_tab=
+  // (the TON DeFi panel itself lists held positions only, so an add to a new
+  // pool needs the link to land anywhere).
+  const sheetTab = action === "add" ? "add" : action === "withdraw" ? "withdraw" : "farm";
+  const deepLink = `${DEEP_LINK}?ton_pool=${encodeURIComponent(row.address)}&ton_tab=${sheetTab}`;
   const verb = { add: "Add", withdraw: "Withdraw", stake: "Stake", unstake: "Unstake", claim: "Claim" }[action];
   const proposal = await recordProposal({
     admin: ctx.admin,
@@ -336,7 +341,7 @@ export async function handleTonDefiCard(
     asset: `${row.pair} LP`.slice(0, 64),
     sentiment: null,
     summary: String(args.rationale).trim().slice(0, 2000),
-    indicators: { source: ctx.viaPat ? "mcp-harness" : "mcp-jwt", tool: name, venue: "stonfi", chain: "ton", deep_link: DEEP_LINK },
+    indicators: { source: ctx.viaPat ? "mcp-harness" : "mcp-jwt", tool: name, venue: "stonfi", chain: "ton", deep_link: deepLink },
     params: { tool: name, args: cardArgs },
   });
   if (!proposal.ok) {
@@ -348,8 +353,8 @@ export async function handleTonDefiCard(
     status: "proposed",
     action_type: kind,
     pool: row,
-    deep_link: DEEP_LINK,
-    approve_in: `Portfolio → TON DeFi → ${row.pair} → ${verb}: the sheet shows the live quote and limits, and the user signs in their own TON wallet`,
+    deep_link: deepLink,
+    approve_in: `Portfolio → TON DeFi → ${row.pair} → ${verb} (deep_link opens that pool's sheet): the sheet shows the live quote and limits, and the user signs in their own TON wallet`,
     note: "Approval card only: JW3 never executes it by itself and nothing moves until the user signs in-app.",
   });
 }

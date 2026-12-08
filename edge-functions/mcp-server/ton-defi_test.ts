@@ -234,7 +234,7 @@ Deno.test("propose_ton_liquidity add: one invest row with the card args, Portfol
   assert.equal(rows[0].params.tool, "propose_ton_liquidity");
   assert.equal(rows[0].params.args.side, "both");
   assert.equal(rows[0].params.args.pool_label, "USD₮/TON");
-  assert.equal(c.payload.deep_link, "https://www.jw3.ai/dashboard/portfolio");
+  assert.equal(c.payload.deep_link, `https://www.jw3.ai/dashboard/portfolio?ton_pool=${encodeURIComponent((c.payload.pool as { address: string }).address)}&ton_tab=add`);
   assert.match(String(c.payload.approve_in), /TON DeFi → USD₮\/TON → Add/);
   assert.equal(executorHits(c).length, 0);
 });
@@ -262,6 +262,7 @@ Deno.test("propose_ton_liquidity withdraw from a deprecated pool is still allowe
 
 Deno.test("propose_ton_farm: stake defaults to max (invest); claim is exit_invest; no farm / foreign farm refused", async () => {
   const stake = await call({}, "propose_ton_farm", { action: "stake", pool: POOL, rationale: "farm the LP" });
+  assert.match(String(stake.payload.deep_link), /\/dashboard\/portfolio\?ton_pool=[^&]+&ton_tab=farm$/);
   assert.equal(stake.isError, false, stake.text);
   assert.equal(actionWrites(stake)[0].action_type, "invest");
   assert.equal(actionWrites(stake)[0].params.args.amount, "max");
