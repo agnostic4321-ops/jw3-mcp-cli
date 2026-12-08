@@ -1,5 +1,12 @@
 # Changelog — @jw3/cli
 
+## 0.3.0 — 2026-12-08
+
+Requires the matching `mcp-server` deploy (`read_ton_defi`, `propose_ton_liquidity`, `propose_ton_farm`).
+
+- `jw3 ton positions|pools|pool`: STON.fi liquidity on TON (MCP `read_ton_defi`): your LP / farm / stake positions on linked TON wallets, popular pools that take liquidity (or one pair's pools with `--tokens TON,USDT`), one pool with its farms. Read-only.
+- `jw3 ton add|withdraw <pool>` and `jw3 ton stake|unstake|claim <pool>`: approval cards (MCP `propose_ton_liquidity` / `propose_ton_farm`). The server checks the pool live on STON.fi and records the card; you review the live quote and sign in your own TON wallet in-app (Portfolio → TON DeFi). Nothing is signed or moved by the CLI. Cards are sent once (never auto-retried) and need the `trade:propose` scope.
+
 ## 0.2.1 — 2026-12-08
 
 - Fix: `jw3 auth login --browser` no longer crashes when no browser opener exists (Windows always: `start` is a cmd builtin; headless Linux without `xdg-open`). It prints the URL to open by hand and keeps waiting for the approval. Windows now opens through `rundll32 url.dll,FileProtocolHandler` (no shell, so `&` in the URL is safe).
