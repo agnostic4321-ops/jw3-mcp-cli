@@ -51,16 +51,16 @@ describe("watchCall (jw3 watch create|list|cancel)", () => {
   });
 });
 
-describe("release 0.2.1", () => {
+describe("release 0.3.0", () => {
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
-  it("package version is 0.2.1 and heads the CHANGELOG", () => {
-    assert.equal(pkg.version, "0.2.1");
+  it("package version is 0.3.0 and heads the CHANGELOG", () => {
+    assert.equal(pkg.version, "0.3.0");
     const log = readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8");
     assert.match(log, new RegExp(`^## ${pkg.version.replace(/\./g, "\\.")} `, "m"));
     assert.equal(log.indexOf(`## ${pkg.version}`), log.indexOf("## "), "the newest entry is first");
     assert.match(readFileSync(new URL("../../README.md", import.meta.url), "utf8").split("\n")[0]!, new RegExp(`\\(v${pkg.version.replace(/\./g, "\\.")}\\)`));
   });
-  it("the publish workflow's tag check passes for tag cli-v0.2.1 (and refuses others)", () => {
+  it("the publish workflow's tag check passes for tag cli-v0.3.0 (and refuses others)", () => {
     const wf = readFileSync(new URL("../../../.github/workflows/publish.yml", import.meta.url), "utf8");
     const step = /- name: Tag must match cli\/package\.json version\n\s+run: \|\n([\s\S]*?)\n\s+- run:/.exec(wf)?.[1];
     assert.ok(step, "found the tag-check step");
@@ -74,7 +74,7 @@ describe("release 0.2.1", () => {
         return (e as { status?: number }).status ?? 1;
       }
     };
-    assert.equal(run("cli-v0.2.1"), 0);
+    assert.equal(run("cli-v0.3.0"), 0);
     assert.notEqual(run("cli-v0.2.0"), 0);
   });
 });
