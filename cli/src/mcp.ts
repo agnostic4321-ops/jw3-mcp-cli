@@ -93,7 +93,7 @@ export async function initialize(
 export type ToolContent = { type: string; text: string };
 
 /**
- * Fund-moving / state-changing tools are NEVER auto-retried: a timeout is
+ * Fund-moving / state-changing / row-creating tools are NEVER auto-retried: a timeout is
  * ambiguous (the order may be live), so the failure surfaces immediately
  * and the operator reconciles via list_open_orders / order status before
  * doing anything — re-firing blind risks a double-fill with leverage.
@@ -111,6 +111,33 @@ const NO_RETRY_TOOLS = new Set([
   "propose_bracket",
   "propose_predict_market",
   "propose_close_all_positions",
+  // SITECLI-07: every chat approval card (`jw3 propose-card`, CARD_TOOLS in
+  // commands/extra/propose-card.ts) and the watch writes INSERT a row with
+  // no server-side idempotency key. A 5xx/timeout after the insert is
+  // ambiguous; a blind re-send would make a second approvable card (a swap
+  // approved twice) or a second watch (counts toward the plan's alert cap).
+  // Pinned against CARD_TOOLS by no-retry-tools.test.ts.
+  "propose_rwa_trade",
+  "propose_twap",
+  "propose_dca",
+  "propose_schedule",
+  "propose_strategy_plan",
+  "propose_swap",
+  "propose_bridge",
+  "propose_trade_cex",
+  "propose_trade_perps",
+  "propose_limit_order",
+  "propose_cancel_order",
+  "propose_transfer",
+  "propose_close_position",
+  "propose_reduce_position",
+  "propose_move_stop_be",
+  "propose_set_exits",
+  "propose_connect",
+  "propose_launchpad_action",
+  "navigate_trading",
+  "create_watch",
+  "cancel_watch",
 ]);
 
 /**
