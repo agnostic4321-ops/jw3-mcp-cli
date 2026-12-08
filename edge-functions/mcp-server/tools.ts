@@ -351,8 +351,9 @@ export const TOOLS = [
   {
     name: "propose_diary_note",
     title: "Propose diary note",
-    // Additive diary write: appends/replaces one note, deletes nothing.
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    // Direct diary write (no in-app approval): mode "replace" overwrites the
+    // day's note, so it is destructive (AGENT-09).
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     description: "Append (default) or replace a markdown note on one diary day (diary_day_notes upsert — the same append/replace write the agent-chat approval path and daily_prep perform). Diary-only: never executes a trade, never moves funds. Needs the trade:propose scope (PAT).",
     inputSchema: { type: "object", properties: {
       day: { type: "string", description: "Day in YYYY-MM-DD format (default today UTC)" },

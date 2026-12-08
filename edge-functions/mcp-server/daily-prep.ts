@@ -17,6 +17,20 @@ import {
   upstreamErrorText,
 } from "./tools.ts";
 
+/** body_md carries a 64 KB pg_column_size CHECK (app migration
+ *  20261217100200): the diary upsert keeps the newest DIARY_NOTE_MAX_BYTES of
+ *  UTF-8 (bytes, not chars: CJK text is 3 bytes a char), cut on a character
+ *  boundary. Mirror of clipNoteTail in jw3_ai agent-chat/index.ts. */
+export const DIARY_NOTE_MAX_BYTES = 60_000;
+export function clipNoteTail(s: string): string {
+  if (s.length * 3 <= DIARY_NOTE_MAX_BYTES) return s;
+  const bytes = new TextEncoder().encode(s);
+  if (bytes.length <= DIARY_NOTE_MAX_BYTES) return s;
+  let start = bytes.length - DIARY_NOTE_MAX_BYTES;
+  while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++;
+  return new TextDecoder().decode(bytes.subarray(start));
+}
+
 export async function handleDailyPrep(
   ctx: ToolCtx, id: unknown, args: Record<string, unknown>,
 ): Promise<Response> {
@@ -200,6 +214,7 @@ export async function handleDailyPrep(
     } else {
       nextBody = cur ? `${cur}\n\n${markdown}` : markdown;
     }
+    nextBody = clipNoteTail(nextBody);
     const { error } = await admin.from("diary_day_notes")
       .upsert({ user_id: userId, day, body_md: nextBody }, { onConflict: "user_id,day" });
     if (error) {
