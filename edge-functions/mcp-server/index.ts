@@ -117,6 +117,8 @@ import {
 import { perpsVenueOf } from "../_shared/perps-market.ts";
 import { handleChatCard, isChatCard } from "./chat-cards.ts";
 import { handleWatchTool, isWatchTool } from "./watches.ts";
+import { handleTonDefiCard, handleTonDefiRead } from "./ton-defi.ts";
+import { isTonDefiTool, TON_DEFI_READ } from "./ton-defi-tools.ts";
 
 type RpcReq = { jsonrpc?: string; id?: unknown; method?: string; params?: Record<string, unknown> };
 
@@ -1951,6 +1953,14 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
             body.id, name, args,
           );
+        }
+        if (isTonDefiTool(name)) {
+          // STON.fi liquidity / farms: a read, or an approval card that is
+          // only recorded (the user signs in-app, Portfolio → TON DeFi).
+          const tctx = { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop };
+          return name === TON_DEFI_READ
+            ? handleTonDefiRead(tctx, body.id, args, { readDeps })
+            : handleTonDefiCard(tctx, body.id, name, args, corr);
         }
         if (isChatCard(name)) {
           return handleChatCard(

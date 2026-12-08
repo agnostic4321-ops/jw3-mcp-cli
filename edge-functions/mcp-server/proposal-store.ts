@@ -32,7 +32,9 @@ export type ProposalKind =
   // Parity cards (chat-cards.ts): agent-chat PROPOSE_ACTION_TYPE values.
   | "bridge" | "trade_cex" | "trade_perps" | "limit_order" | "cancel_order" | "transfer"
   | "close_position" | "reduce_position" | "move_stop_be" | "set_exits" | "analytics"
-  | "launchpad_trade" | "navigate";
+  | "launchpad_trade" | "navigate"
+  // STON.fi liquidity / farm cards (ton-defi.ts): existing enum values.
+  | "invest" | "exit_invest";
 
 /**
  * The `params` payload of one action row. `tool` + `args` are the pinned

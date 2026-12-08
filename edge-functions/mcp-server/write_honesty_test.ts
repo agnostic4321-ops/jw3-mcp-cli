@@ -585,7 +585,9 @@ Deno.test("S4a-3: the write-tool registry is exactly the set this file decides o
     "propose_launchpad_action", "propose_limit_order", "propose_move_stop_be", "propose_reduce_position",
     "propose_set_exits", "propose_swap", "propose_trade_cex", "propose_trade_perps", "propose_transfer",
     // Market watches (watches.ts → agent-jobs handleWatchAction): agent_watches rows only, notify-only.
-    "cancel_watch", "create_watch"];
+    "cancel_watch", "create_watch",
+    // STON.fi cards (ton-defi.ts): one proposed action row + feed row each; never a venue write or a build.
+    "propose_ton_farm", "propose_ton_liquidity"];
   assert.deepEqual(
     writes,
     [...venue, ...dbOnlyInThisFile].sort(),

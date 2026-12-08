@@ -43,7 +43,7 @@ import { cmdDecide } from "./commands/decide.js";
 import { cmdDegen, cmdDegenRecord, cmdPaperStats } from "./commands/degen.js";
 import { cmdTtm } from "./commands/ttm.js";
 import { cmdSpikes } from "./commands/spikes.js";
-import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdLaunchpads, cmdNews, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa, cmdWatch } from "./commands/extra.js";
+import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdLaunchpads, cmdNews, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa, cmdTon, cmdWatch } from "./commands/extra.js";
 import { cmdProposeBracket, cmdProposeCloseAll, cmdProposeIdea, cmdProposePredict } from "./commands/propose-cards.js";
 import { cmdFills, cmdPnl } from "./commands/fills.js";
 import { cmdPnlReconcile } from "./commands/pnl-reconcile.js";
@@ -1195,6 +1195,30 @@ export const ROUTES: CliRoute[] = [
           note: flagOf(g.rest, "--note"),
           locale: flagOf(g.rest, "--locale"),
           key: flagOf(g.rest, "--key"),
+        },
+        { json: g.json, url: g.url, pat: g.pat },
+      );
+      return;
+    },
+  },
+  // `ton <positions|pools|pool|add|withdraw|stake|unstake|claim> [pool]`: STON.fi on TON (reads + approval cards).
+  {
+    match: (cmd) => cmd === "ton",
+    run: async (cmd, sub, tail) => {
+      const g = globals(tail);
+      const VALUED = /^--(tokens|limit|amount|token|side|farm|rationale)$/;
+      const pos = g.rest.filter((a, i) => !a.startsWith("--") && !(i > 0 && VALUED.test(g.rest[i - 1] ?? "")));
+      await cmdTon(
+        sub,
+        {
+          target: pos[0],
+          tokens: flagOf(g.rest, "--tokens"),
+          limit: flagOf(g.rest, "--limit"),
+          amount: flagOf(g.rest, "--amount"),
+          token: flagOf(g.rest, "--token"),
+          side: flagOf(g.rest, "--side"),
+          farm: flagOf(g.rest, "--farm"),
+          rationale: flagOf(g.rest, "--rationale"),
         },
         { json: g.json, url: g.url, pat: g.pat },
       );

@@ -251,6 +251,17 @@ export const COMMANDS: CommandHelp[] = [
     ],
   },
   {
+    paths: ["ton", "ton positions", "ton pools", "ton pool", "ton add", "ton withdraw", "ton stake", "ton unstake", "ton claim"],
+    usage: [
+      "jw3 ton positions [--json]   # your STON.fi LP / farm / stake positions (linked TON wallets)",
+      "jw3 ton pools [--tokens TON,USDT] [--limit 8] [--json]",
+      "jw3 ton pool <pool-address> [--json]   # one pool + its farms",
+      `jw3 ton add <pool-address> --amount 1.5 --token TON [--side both|single] --rationale "…"   # approval card, you sign in-app`,
+      `jw3 ton withdraw <pool-address> --amount <lp|max> --rationale "…"   # approval card`,
+      `jw3 ton stake|unstake|claim <pool-address> [--amount <lp|max>] [--farm <minter>] --rationale "…"   # approval card`,
+    ],
+  },
+  {
     paths: ["launchpads"],
     usage: ["jw3 launchpads [briefing|board|token|calls|<venue:address>] [--stage new|graduating|graduated] [--venue pumpfun] [--min-score 60] [--query \"…\"] [--limit 10] [--show-risky] [--token <venue:address>] [--json]"],
   },

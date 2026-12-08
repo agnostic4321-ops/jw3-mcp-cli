@@ -51,6 +51,7 @@ import {
   validateWalletsCsv,
 } from "./tools.ts";
 import { validateExecuteTradeFields } from "./execute.ts";
+import { TON_DEFI_TOOL_NAMES } from "./ton-defi-tools.ts";
 import { JEV_MARKET_PARAM_PROPERTIES } from "../_shared/jev-market-params.ts";
 import {
   LIST_CONNECTIONS_DESCRIPTION,
@@ -364,6 +365,14 @@ Deno.test("mcp tools: every tool has a handler branch (no dead tools)", async ()
       const w = await handlerSource("./watches.ts");
       if (!index.includes("isWatchTool(name)") || !w.includes("export async function handleWatchTool") || !w.includes("handleWatchAction")) {
         throw new Error(`${t.name} has no handler (isWatchTool → handleWatchTool)`);
+      }
+      continue;
+    }
+    if ((TON_DEFI_TOOL_NAMES as readonly string[]).includes(t.name)) {
+      // STON.fi liquidity / farms: one delegated branch (isTonDefiTool → ton-defi.ts).
+      const td = await handlerSource("./ton-defi.ts");
+      if (!index.includes("isTonDefiTool(name)") || !td.includes("export async function handleTonDefiRead") || !td.includes("export async function handleTonDefiCard")) {
+        throw new Error(`${t.name} has no handler (isTonDefiTool → ton-defi.ts)`);
       }
       continue;
     }

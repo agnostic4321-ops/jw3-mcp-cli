@@ -43,6 +43,11 @@
 //   propose_watch → MCP create_watch / list_watches / cancel_watch save the
 //      watch directly through agent-jobs handleWatchAction (owner decision
 //      2026-12-05: trade:propose scope, notify-only, never trades).
+//   STON.fi on TON (ton-defi.ts): read_ton_defi (positions through the
+//      chat's onchain reader, pools / pool from the public STON.fi API) and
+//      the approval cards propose_ton_liquidity / propose_ton_farm (no chat
+//      twin yet: the app's Portfolio → TON DeFi sheet is where the user
+//      reviews and signs). CLI `jw3 ton …`.
 //   Chat-only (no MCP/CLI surface): propose_trade_setup (MCP propose_trade
 //      writes the same trade_setup card).
 import { ok } from "../_shared/respond.ts";
@@ -50,6 +55,7 @@ import { fetchWithTimeout } from "../_shared/http.ts";
 import type { AnyClient } from "../_shared/clients.ts";
 import { GRANTABLE_SCOPES } from "../_shared/mcp-auth.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
+import { TON_DEFI_READ_RATE_LIMIT, TON_DEFI_TOOLS } from "./ton-defi-tools.ts";
 import { outboundHopHeader } from "../_shared/internal-hop.ts";
 import { JEV_CONSULT_CONTRACT } from "../agent-chat/jev-gate.ts";
 // Canonical JEV market-param properties (C10-10): the field set MCP
@@ -606,6 +612,7 @@ export const TOOLS = [
   },
   ...chatCardTools,
   ...WATCH_TOOLS,
+  ...TON_DEFI_TOOLS,
   {
     name: "get_insights",
     title: "Insights summary",
@@ -660,6 +667,8 @@ export const TOOL_RATE_LIMITS: Record<string, { limit: number; windowSec: number
   read_user_profile: { limit: 20, windowSec: 60, bucket: "mcp-server:read_user_profile" },
   // mode=token fans out to six launchpads reads per call.
   read_launchpads: { limit: 20, windowSec: 60, bucket: "mcp-server:read_launchpads" },
+  // mode=pools reads ~2 STON.fi assets per pool.
+  read_ton_defi: TON_DEFI_READ_RATE_LIMIT,
 };
 
 export function toolRateLimitFor(

@@ -60,6 +60,9 @@ jw3 watch create --coin ETH (--above PRICE | --below PRICE | --funding-flip) [--
 jw3 watch list [--json]
 jw3 watch cancel <watch-id> [--json]
 jw3 launchpads [briefing|board|token|calls|<venue:address>] [--stage new|graduating|graduated] [--venue pumpfun] [--min-score 60] [--query "…"] [--limit 10] [--show-risky] [--token <venue:address>] [--json]
+jw3 ton positions|pools [--tokens TON,USDT]|pool <address> [--json]   # STON.fi liquidity on TON (read-only)
+jw3 ton add|withdraw|stake|unstake|claim <pool> [--amount …] [--token TON] --rationale "…"
+                            # approval card only: you review and sign in-app (Portfolio → TON DeFi)
 jw3 market [--exchange binance|hyperliquid|dydx|aster|pacifica] --pair BTC/USDT [--json]   # no --exchange = hyperliquid (perps: mark, funding, OI)
 jw3 screener [--exchange binance] [--json]
 jw3 positions [--exchange kucoin|hyperliquid|dydx|aster|pacifica] [--pair BTC/USDT] [--watch SEC] [--polls N] [--json] [--json-lines]
