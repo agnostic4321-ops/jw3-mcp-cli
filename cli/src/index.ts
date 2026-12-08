@@ -82,9 +82,9 @@ import { helpFor, renderHelp } from "./help.js";
 function cliVersion(): string {
   try {
     const doc = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: unknown };
-    return typeof doc.version === "string" && doc.version ? doc.version : "0.2.0";
+    return typeof doc.version === "string" && doc.version ? doc.version : "0.2.1";
   } catch {
-    return "0.2.0";
+    return "0.2.1";
   }
 }
 

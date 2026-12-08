@@ -1,6 +1,6 @@
 {
   "name": "@jw3/cli",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "JW3.ai command line — market reads, Diary proposals, and confirm-gated execution over the mcp-server JSON-RPC surface. Dry runs send zero bytes; fund-moving commands need --yes plus server-side scope and kill-switch gates.",
   "license": "MIT",
   "author": "agnostic4321-ops",

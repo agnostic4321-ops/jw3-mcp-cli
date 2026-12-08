@@ -1,6 +1,6 @@
 # Changelog — @jw3/cli
 
-## Unreleased
+## 0.2.1 — 2026-12-08
 
 - Fix: `jw3 auth login --browser` no longer crashes when no browser opener exists (Windows always: `start` is a cmd builtin; headless Linux without `xdg-open`). It prints the URL to open by hand and keeps waiting for the approval. Windows now opens through `rundll32 url.dll,FileProtocolHandler` (no shell, so `&` in the URL is safe).
 - Fix: approval cards (`jw3 propose-card …`, all 19 tools) and `jw3 watch create|cancel` are sent once. A 5xx or timeout is no longer retried, because the server may already have saved the card or watch and a retry made a duplicate. Reads still retry.
