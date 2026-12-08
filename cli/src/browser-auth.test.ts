@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { authorizeUrl, base64url, parseCallback, pkcePair } from "./browser-auth.js";
+import { authorizeUrl, base64url, browserOpener, openBrowser, parseCallback, pkcePair } from "./browser-auth.js";
 
 describe("pkce", () => {
   it("matches the RFC 7636 vector", () => {
@@ -49,5 +49,27 @@ describe("authorizeUrl", () => {
     for (const part of ["client_id=jw3cli_x", "code_challenge=ch", "code_challenge_method=S256", "state=st"]) {
       assert.ok(u.includes(part), part);
     }
+  });
+});
+
+describe("openBrowser (SITECLI-02)", () => {
+  it("picks an opener that is a real executable on every platform (win32 'start' is a cmd builtin)", () => {
+    assert.deepEqual(browserOpener("darwin", "https://x/y?a=1&b=2"), { cmd: "open", args: ["https://x/y?a=1&b=2"] });
+    assert.deepEqual(browserOpener("linux", "https://x/y?a=1&b=2"), { cmd: "xdg-open", args: ["https://x/y?a=1&b=2"] });
+    const win = browserOpener("win32", "https://x/y?a=1&b=2");
+    assert.notEqual(win.cmd, "start");
+    // No cmd.exe in the path: `&` in the query would split the command line.
+    assert.notEqual(win.cmd.toLowerCase(), "cmd");
+    assert.ok(win.args.includes("https://x/y?a=1&b=2"));
+  });
+
+  it("a missing opener does not crash the process; it prints the URL to open by hand", async () => {
+    const lines: string[] = [];
+    const opened = await openBrowser("https://www.jw3.ai/mcp/authorize?x=1", {
+      opener: { cmd: "jw3-definitely-missing-opener", args: ["https://www.jw3.ai/mcp/authorize?x=1"] },
+      log: (s: string) => lines.push(s),
+    });
+    assert.equal(opened, false);
+    assert.ok(lines.some((l) => l.includes("https://www.jw3.ai/mcp/authorize?x=1")), lines.join("\n"));
   });
 });

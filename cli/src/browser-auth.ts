@@ -101,10 +101,48 @@ async function exchange(args: {
   return json.access_token;
 }
 
-function openBrowser(url: string): void {
-  const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-  const child = spawn(opener, [url], { detached: true, stdio: "ignore" });
-  child.unref();
+/**
+ * Pure: the executable + argv that opens `url` in the default browser.
+ * win32: `start` is a cmd.exe builtin (spawn → ENOENT), and `cmd /c start`
+ * would split the URL at every `&` — rundll32's FileProtocolHandler takes
+ * the URL as one argv entry with no shell in between.
+ */
+export function browserOpener(platform: NodeJS.Platform, url: string): { cmd: string; args: string[] } {
+  if (platform === "darwin") return { cmd: "open", args: [url] };
+  if (platform === "win32") return { cmd: "rundll32", args: ["url.dll,FileProtocolHandler", url] };
+  return { cmd: "xdg-open", args: [url] };
+}
+
+/**
+ * Best effort: resolves true once the opener started, false when it could
+ * not (no xdg-open on a headless/SSH box, …) — then the URL is printed for
+ * manual use. Never throws and never emits an unhandled 'error' (SITECLI-02:
+ * that crashed `jw3 auth login --browser` before the callback wait).
+ */
+export function openBrowser(
+  url: string,
+  opts: { opener?: { cmd: string; args: string[] }; log?: (line: string) => void } = {},
+): Promise<boolean> {
+  const { cmd, args } = opts.opener ?? browserOpener(process.platform, url);
+  const log = opts.log ?? ((line: string) => console.error(line));
+  const fallback = (why: string): boolean => {
+    log(`Could not open a browser (${why}). Open this URL yourself to continue:\n${url}`);
+    return false;
+  };
+  return new Promise<boolean>((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+    } catch (e) {
+      resolve(fallback(e instanceof Error ? e.message : String(e)));
+      return;
+    }
+    child.once("error", (e: NodeJS.ErrnoException) => resolve(fallback(e.code ?? e.message)));
+    child.once("spawn", () => {
+      child.unref();
+      resolve(true);
+    });
+  });
 }
 
 function listenCallback(state: string, timeoutMs: number): {
@@ -176,7 +214,7 @@ export async function cmdBrowserLogin(opts: { scope: string; timeoutSec: number 
   const url = authorizeUrl({ clientId, redirectUri, challenge, state, scope: opts.scope });
   console.log("Opening your browser — sign in (SIWX) if asked, then Approve.");
   console.log("If nothing opens, visit:\n" + url);
-  openBrowser(url);
+  void openBrowser(url);
   const code = await cb.done;
   return exchange({ code, verifier, redirectUri, clientId });
 }
