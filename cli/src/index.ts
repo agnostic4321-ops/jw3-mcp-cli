@@ -43,7 +43,7 @@ import { cmdDecide } from "./commands/decide.js";
 import { cmdDegen, cmdDegenRecord, cmdPaperStats } from "./commands/degen.js";
 import { cmdTtm } from "./commands/ttm.js";
 import { cmdSpikes } from "./commands/spikes.js";
-import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdLaunchpads, cmdNews, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa, cmdTon, cmdWatch } from "./commands/extra.js";
+import { cmdCompare, cmdConnections, cmdDailyPrep, cmdDiary, cmdDiaryNote, cmdLaunchpads, cmdNews, cmdPolicy, cmdProfile, cmdPropose, cmdProposeCard, cmdRisk, cmdRwa, cmdTon, cmdWatch } from "./commands/extra.js";
 import { cmdProposeBracket, cmdProposeCloseAll, cmdProposeIdea, cmdProposePredict } from "./commands/propose-cards.js";
 import { cmdFills, cmdPnl } from "./commands/fills.js";
 import { cmdPnlReconcile } from "./commands/pnl-reconcile.js";
@@ -1100,6 +1100,14 @@ export const ROUTES: CliRoute[] = [
     },
   },
   {
+    match: (cmd, sub) => cmd === "policy",
+    run: async (cmd, sub, tail) => {
+      const g = globals(tail);
+      await cmdPolicy({ agentId: flagOf(g.rest, "--agent-id"), json: g.json, url: g.url, pat: g.pat });
+      return;
+    },
+  },
+  {
     match: (cmd, sub) => cmd === "insights",
     run: async (cmd, sub, tail) => {
       const g = globals(tail);
@@ -1589,6 +1597,13 @@ export const ROUTES: CliRoute[] = [
         process.exitCode = 2;
         return;
       }
+      const modeRaw = flagOf(g.rest, "--mode")?.toLowerCase();
+      if (modeRaw !== undefined && modeRaw !== "auto" && modeRaw !== "propose") {
+        console.error(`Bad --mode: ${JSON.stringify(modeRaw)} — want auto|propose. Nothing was called.`);
+        process.exitCode = 2;
+        return;
+      }
+      const agentId = flagOf(g.rest, "--agent-id");
       if (chase.cfg.enabled) {
         if (numFlag("--price") !== undefined) {
           console.error("Bad ticket: --chase sets its own limit at the touch — drop --price — nothing was called.");
@@ -1611,6 +1626,7 @@ export const ROUTES: CliRoute[] = [
             riskUsd: numFlag("--risk-usd"),
             idempotencyKey: flagOf(g.rest, "--idempotency-key"),
             actor: flagOf(g.rest, "--actor"),
+            agentId,
           },
           chase.cfg,
           { yes: g.rest.includes("--yes"), json: g.json, url: g.url, pat: g.pat },
@@ -1633,8 +1649,9 @@ export const ROUTES: CliRoute[] = [
           riskUsd: numFlag("--risk-usd"),
           idempotencyKey: flagOf(g.rest, "--idempotency-key"),
           actor: flagOf(g.rest, "--actor"),
+          agentId,
         },
-        { yes: g.rest.includes("--yes"), json: g.json, url: g.url, pat: g.pat },
+        { yes: g.rest.includes("--yes"), json: g.json, mode: modeRaw as "auto" | "propose" | undefined, url: g.url, pat: g.pat },
       );
       return;
     },

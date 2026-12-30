@@ -53,6 +53,7 @@
 import { ok } from "../_shared/respond.ts";
 import { fetchWithTimeout } from "../_shared/http.ts";
 import type { AnyClient } from "../_shared/clients.ts";
+import type { PatPolicy } from "../_shared/pat.ts";
 import { GRANTABLE_SCOPES } from "../_shared/mcp-auth.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
 import { TON_DEFI_READ_RATE_LIMIT, TON_DEFI_TOOLS } from "./ton-defi-tools.ts";
@@ -523,6 +524,42 @@ export const TOOLS = [
     annotations: { readOnlyHint: true },
     description: READ_RISK_LIMITS_DESCRIPTION,
     inputSchema: READ_RISK_LIMITS_PARAMETERS,
+  },
+  {
+    name: "read_effective_policy",
+    title: "Read effective autonomous risk policy",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    description: "READ-ONLY: returns the merged effective risk policy (account limits ∩ optional per-agent profile ∩ active PAT caps), including autonomy mode, per-order/daily caps, remaining daily headroom, venue/symbol/market/action allowlists, stop-loss requirement, and kill-switch / circuit-breaker state. Call before autonomous entries to see exact server-enforced boundaries.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agentId: { type: "string", description: "Optional agent id (uuid) to inspect merged per-agent caps." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "preflight_order",
+    title: "Preflight order against server risk gate",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    description: "READ-ONLY dry-run check of a candidate order against the server-enforced risk policy (account ∩ agent ∩ PAT). Does not reserve budget or place any order. Returns { allowed, reason, effective_policy } so autonomous agents and CLIs can verify compliance before executing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        exchange: { type: "string", description: "Venue slug, e.g. kucoin, binance, hyperliquid" },
+        pair: { type: "string", description: "Trading pair or symbol, e.g. BTC/USDT" },
+        side: { type: "string", enum: ["buy", "sell"], description: "Order side: buy|sell" },
+        notional_usd: { type: "number", description: "Estimated order notional in USD (> 0)" },
+        leverage: { type: "number", description: "Optional leverage multiplier (futures/perps)" },
+        market: { type: "string", enum: ["spot", "futures", "perps", "prediction", "defi"], description: "Market category (default spot)" },
+        action: { type: "string", enum: ["trade_cex", "trade_perps", "swap", "bridge", "limit_order", "transfer", "predict_market"], description: "Action type (default trade_cex)" },
+        has_stop_loss: { type: "boolean", description: "Whether a protective stop-loss is attached" },
+        stop_loss_pct: { type: "number", description: "Optional stop-loss distance in percent (e.g. 2.5 for 2.5%)" },
+        agentId: { type: "string", description: "Optional agent id to evaluate against per-agent caps." },
+      },
+      required: ["exchange", "pair", "side", "notional_usd"],
+      additionalProperties: false,
+    },
   },
   {
     name: "daily_prep",
@@ -1444,6 +1481,7 @@ export type ToolCtx = {
   authHeader: string;
   viaPat: boolean;
   scopes: string[];
+  patPolicy?: PatPolicy;
   /** W0B-FIX9: the request's hop, so a split handler's own calls carry it too. */
   hop?: HopContext | null;
   callEdge: (

@@ -223,6 +223,10 @@ export const COMMANDS: CommandHelp[] = [
     usage: ["jw3 risk [--state] [--json]"],
   },
   {
+    paths: ["policy"],
+    usage: ["jw3 policy [--agent-id ID] [--json]"],
+  },
+  {
     paths: ["insights"],
     usage: ["jw3 insights [--days 30] [--notional-usd 10000] [--fee-bps 5] [--json]"],
   },
@@ -342,7 +346,7 @@ export const COMMANDS: CommandHelp[] = [
   {
     paths: ["execute"],
     usage: [
-      "jw3 execute --exchange kucoin --pair BTC/USDT --side buy (--amount … | --risk-usd …) [--price …] [--market futures] [--leverage …] [--margin-mode cross|isolated] [--stop …] [--tp … | --tp-legs P1:S1,P2:S2] [--chase SECS [--chase-poll S] [--chase-max N] [--chase-take]] [--idempotency-key …] [--actor …] --yes [--json]",
+      "jw3 execute --exchange kucoin --pair BTC/USDT --side buy (--amount … | --risk-usd …) [--price …] [--market futures] [--leverage …] [--margin-mode cross|isolated] [--stop …] [--tp … | --tp-legs P1:S1,P2:S2] [--chase SECS [--chase-poll S] [--chase-max N] [--chase-take]] [--mode auto|propose] [--agent-id ID] [--idempotency-key …] [--actor …] --yes [--json]",
     ],
   },
   {

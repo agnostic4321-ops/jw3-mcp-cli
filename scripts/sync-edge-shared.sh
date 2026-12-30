@@ -97,7 +97,7 @@ grep -q "NEWS_BRIEF_PARAMETERS" "$ROOT/edge-functions/agent-chat/news-brief.ts" 
 grep -q "propose_diary_note" "$ROOT/edge-functions/mcp-server/tools.ts" \
   || { echo "❌ mcp-server/tools.ts lacks propose_diary_note (diary-note)"; exit 1; }
 for sym in "rwa.ts:executeRwaRead" "rwa.ts:rwaTradeLink" "user-profile.ts:executeUserProfileRead" "user-profile.ts:withOnchainPerps" \
-  "compare-execution.ts:executeCompareExecution" "arg-validate.ts:validateToolArgs" "advanced-orders.ts:planToolVerdict"; do
+  "compare-execution.ts:executeCompareExecution" "arg-validate.ts:validateToolArgs" "advanced-orders.ts:twapError"; do
   grep -q "${sym#*:}" "$ROOT/edge-functions/agent-chat/${sym%%:*}" \
     || { echo "❌ agent-chat/${sym%%:*} lacks ${sym#*:} (cycle-2 MCP tools)"; exit 1; }
 done

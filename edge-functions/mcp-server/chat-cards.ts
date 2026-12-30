@@ -10,16 +10,13 @@
 // strategy-plan.ts / launchpads.ts, incl. every plan/schedule leg validated as
 // its own card), plus cardRefError's strict venue/chain/pair/token checks.
 // Same JEV gate as the chat on propose_trade_cex/perps (the cited verdict is
-// required). Same plan gate as the chat (planToolVerdict: off never refuses,
-// shadow logs, enforce refuses Free). Same landing: one agent_action_log row
-// (status proposed, the chat's action_type) + one Diary feed row, and a deep
-// link to the in-app ticket where the user reviews and signs. NOTHING here
-// executes or moves funds — every name sits in the app's NEVER_AUTO_EXECUTE set.
+// required). Same landing: one agent_action_log row (status proposed, the
+// chat's action_type) + one Diary feed row, and a deep link to the in-app
+// ticket where the user reviews and signs. NOTHING here executes or moves
+// funds — every name sits in the app's NEVER_AUTO_EXECUTE set.
 import { validateToolArgs } from "../agent-chat/arg-validate.ts";
 import { rwaTradeLink } from "../agent-chat/rwa.ts";
-import { planFeatureFor, planToolVerdict } from "../agent-chat/advanced-orders.ts";
 import { planLegs } from "../agent-chat/strategy-plan.ts";
-import { plansModeFromEnv, readEntitlements } from "../_shared/entitlements.ts";
 import {
   APP_ORIGIN,
   CHAT_CARD_ACTION_TYPE,
@@ -129,15 +126,6 @@ export async function handleChatCard(
   if (!verdict.ok) return toolError(id, `validation: ${verdict.error}`, { hint: verdict.hint });
   const refError = cardRefError(name, args);
   if (refError) return toolError(id, `validation: ${refError}`);
-
-  const feature = planFeatureFor(name);
-  const mode = plansModeFromEnv();
-  if (feature && mode !== "off") {
-    const ent = await readEntitlements(ctx.admin, ctx.userId).catch(() => null);
-    const pv = planToolVerdict(feature, ent, mode);
-    if (pv.ok && pv.shadow) console.log(`[mcp-server] plan_gate_shadow ${name} tier=${ent?.tier ?? "free"}`);
-    if (!pv.ok) return toolError(id, `blocked: ${pv.reason}`);
-  }
 
   const deepLink = cardDeepLink(name, args);
   const legs = legLinks(name, args);

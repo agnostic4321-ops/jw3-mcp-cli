@@ -52,6 +52,7 @@ export type ExecuteArgs = {
   tp?: number;
   tpLegs?: ExecuteTpLeg[];
   riskUsd?: number;
+  agentId?: string;
 };
 
 export function parseTpLegsFlag(raw: string | undefined): { legs?: ExecuteTpLeg[]; error?: string } {
@@ -190,6 +191,9 @@ export function executeToolArgs(a: ExecuteArgs): Record<string, unknown> {
   // machine|owner (see validateActor), so "Owner" rides as "owner".
   if (a.actor !== undefined && a.actor.trim() !== "") {
     toolArgs.actor = a.actor.trim().toLowerCase();
+  }
+  if (a.agentId !== undefined && a.agentId.trim() !== "") {
+    toolArgs.agentId = a.agentId.trim();
   }
   return toolArgs;
 }

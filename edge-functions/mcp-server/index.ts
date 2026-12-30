@@ -25,8 +25,9 @@
 // propose→approve pattern, never direct execution.
 import { withHandler, fail, ok, readJson } from "../_shared/respond.ts";
 import { planRealizedPnlReconcile, lossFromPnl } from "../_shared/realized-pnl-reconcile.ts";
-import { recordRealizedLossOnly, rollDailyWindowIfExpired } from "../_shared/risk-gate.ts";
+import { checkGate, recordRealizedLossOnly, resolveEffectivePolicy, rollDailyWindowIfExpired, type TokenPolicyOverlay } from "../_shared/risk-gate.ts";
 import { requireUser } from "../_shared/auth.ts";
+import type { PatPolicy } from "../_shared/pat.ts";
 import { checkRateLimit, ipFromRequest } from "../_shared/rate-limit.ts";
 import { getServiceClient } from "../_shared/clients.ts";
 import { resolveOrderTarget } from "../_shared/order-resolve.ts";
@@ -50,7 +51,6 @@ import {
   logServer,
   newCorrelationId,
   onlyOnchainPerpsVenue,
-  scaleRateLimit,
   toolRateLimitFor,
   upstreamErrorText,
   validateArgsAgainstSchema,
@@ -65,6 +65,7 @@ import {
   validateTokenId,
   validateMarketVenue,
   validatePredictionVenue,
+  validateAgentId,
   validateTradeVenue,
   validateVenueSlug,
   validateWalletsCsv,
@@ -102,8 +103,6 @@ import { parseStrictDecimal } from "./strict-decimal.ts";
 // B4e-F4/F5, VKS15-F5: the ONE place a write's isError decision is made.
 import { answerCloseWrite, answerWrite, answerWriteThrow, classifyWriteThrow, closeProtectionState, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { normalizeVenueBalanceFilter } from "../_shared/venue-balances.ts";
-import { limitsFor } from "../_shared/plans-contract.ts";
-import { plansModeFromEnv, readEntitlements } from "../_shared/entitlements.ts";
 import { executeRwaRead } from "../agent-chat/rwa.ts";
 import { executeUserProfileRead, withOnchainPerps } from "../agent-chat/user-profile.ts";
 import { executeCompareExecution } from "../agent-chat/compare-execution.ts";
@@ -246,6 +245,14 @@ Deno.serve(withHandler("mcp-server", async (req) => {
     const { userId, authHeader } = authResult;
     const scopes = authResult.scopes ?? [];
     const viaPat = authResult.via === "pat";
+    const patPolicy: PatPolicy | undefined = authResult.patPolicy;
+    const tokenOverlay: TokenPolicyOverlay | undefined = patPolicy ? {
+      agentId: patPolicy.agentId,
+      executionMode: patPolicy.executionMode === "inherit" ? null : patPolicy.executionMode,
+      venueAllowlist: patPolicy.venueAllowlist,
+      symbolAllowlist: patPolicy.symbolAllowlist,
+      maxOrderNotionalUsd: patPolicy.maxOrderNotionalUsd,
+    } : undefined;
     // W0B-FIX9 (MCP half): ONE hop binder per request. Every hop this function
     // makes into a gated relay carries `x-jw3-hop` with THIS user's own client
     // address (`cf-connecting-ip`), so the country gate judges the user's
@@ -281,12 +288,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
     // minute the protection path may need.
     const toolName = typeof params?.name === "string" ? params.name : "";
     const isProtection = toolName === "set_exits" || toolName === "cancel_order";
-    // Plan tiers multiply the per-user budget (limitsFor(tier).mcpRateX) ONLY
-    // when PLANS_MODE=enforce; off/shadow keep today's budgets exactly.
-    const rateX = plansModeFromEnv() === "enforce"
-      ? limitsFor((await readEntitlements(admin, userId)).tier).mcpRateX
-      : 1;
-    const budget = scaleRateLimit(toolRateLimitFor(toolName, isProtection), rateX);
+    const budget = toolRateLimitFor(toolName, isProtection);
     try {
       const rl = await checkRateLimit(admin, {
         bucket: budget.bucket,
@@ -1175,6 +1177,12 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           // EXIT / CANCEL: never gated on the kill switch, the breaker or
           // autonomy. This is D4 — see the intent note above.
           if (intent !== "entry") return { ok: true };
+          if (viaPat && patPolicy?.executionMode === "propose_only") {
+            return {
+              ok: false,
+              response: toolError(body.id, `blocked: ${tool} blocked: this PAT is locked to propose-only mode; use a propose_* tool or mint an autonomous token in Settings → Harness Access`),
+            };
+          }
           const blocked = await requireYoloEligible(admin, userId);
           if (blocked) {
             return { ok: false, response: toolError(body.id, `blocked: ${tool} blocked: ${blocked}`) };
@@ -1357,6 +1365,52 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           if ("error" in payload) return toolError(body.id, "upstream: could not read risk limits");
           return toolOk(body.id, { risk_limits: (payload as { risk_limits: unknown }).risk_limits });
         }
+        if (name === "read_effective_policy") {
+          const aidCheck = validateAgentId(args.agentId);
+          if (!aidCheck.ok) return toolError(body.id, `validation: read_effective_policy: ${aidCheck.error}`);
+          if (patPolicy?.agentId && aidCheck.agentId && aidCheck.agentId !== patPolicy.agentId) {
+            return toolError(body.id, "blocked: this PAT is pinned to a specific agent and cannot inspect a different agentId");
+          }
+          const effectiveAgentId = patPolicy?.agentId ?? aidCheck.agentId ?? null;
+          const policy = await resolveEffectivePolicy(admin, userId, effectiveAgentId, tokenOverlay);
+          return toolOk(body.id, { effective_policy: policy });
+        }
+        if (name === "preflight_order") {
+          const aidCheck = validateAgentId(args.agentId);
+          if (!aidCheck.ok) return toolError(body.id, `validation: preflight_order: ${aidCheck.error}`);
+          if (patPolicy?.agentId && aidCheck.agentId && aidCheck.agentId !== patPolicy.agentId) {
+            return toolError(body.id, "blocked: this PAT is pinned to a specific agent and cannot preflight a different agentId");
+          }
+          const notional = typeof args.notional_usd === "number" ? args.notional_usd : Number(args.notional_usd);
+          if (!Number.isFinite(notional) || notional <= 0) {
+            return toolError(body.id, "validation: preflight_order requires notional_usd > 0");
+          }
+          const exchange = String(args.exchange ?? "").trim().toLowerCase();
+          const pair = String(args.pair ?? "").trim();
+          const market = typeof args.market === "string" ? args.market : "spot";
+          const action = typeof args.action === "string" ? args.action : "trade_cex";
+          const leverage = typeof args.leverage === "number" && Number.isFinite(args.leverage) ? args.leverage : undefined;
+          const hasStopLoss = typeof args.has_stop_loss === "boolean" ? args.has_stop_loss : undefined;
+          const stopLossPct = typeof args.stop_loss_pct === "number" && Number.isFinite(args.stop_loss_pct) ? args.stop_loss_pct : undefined;
+          const effectiveAgentId = patPolicy?.agentId ?? aidCheck.agentId ?? null;
+          const gate = await checkGate(admin, userId, {
+            notionalUsd: notional,
+            symbol: pair,
+            venue: exchange,
+            leverage,
+            market: market as "spot" | "futures" | "perps" | "prediction" | "defi",
+            action,
+            hasStopLoss,
+            stopLossPct,
+            tokenOverlay,
+          }, effectiveAgentId);
+          const policy = await resolveEffectivePolicy(admin, userId, effectiveAgentId, tokenOverlay);
+          return toolOk(body.id, {
+            allowed: gate.ok,
+            reason: gate.ok ? null : gate.reason,
+            effective_policy: policy,
+          });
+        }
         if (name === "daily_prep") {
           return handleDailyPrep(
             { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
@@ -1480,8 +1534,9 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           // Count the venue's realized LOSSES against the daily risk
           // counters. A trade closed by the venue's own stop never goes
           // through the close path, so without this the daily loss cap
-          // cannot fire on it.
-          const gate = await writeGate("reconcile_realized_pnl");
+          // cannot fire on it. Uses "exit" intent so kill-switch or propose-only
+          // never blocks realized-loss accounting or daily window rolls.
+          const gate = await writeGate("reconcile_realized_pnl", "exit");
           if (!gate.ok) return gate.response;
           if (typeof args.exchange === "string" && args.exchange.trim() !== "") {
             const venueCheck = validateVenueSlug(args.exchange);
@@ -1919,7 +1974,7 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           const gate = await writeGate("execute_trade", "entry");
           if (!gate.ok) return gate.response;
           return handleExecuteTrade(
-            { admin, userId, supaUrl, authHeader, viaPat, scopes, callEdge, hop },
+            { admin, userId, supaUrl, authHeader, viaPat, scopes, patPolicy, callEdge, hop },
             body.id, args,
           );
         }

@@ -49,3 +49,44 @@ export function formatRiskState(out: unknown): string {
     `notional: ${left((row as Record<string, unknown>).max_daily_notional_usd, (row as Record<string, unknown>).daily_notional_usd)} position_cap=${num((row as Record<string, unknown>).max_position_usd)} leverage_cap=${num((row as Record<string, unknown>).max_leverage)}`,
   ].join("\n");
 }
+
+export async function cmdPolicy(opts: {
+  agentId?: string;
+  json: boolean;
+  url?: string;
+  pat?: string;
+}): Promise<void> {
+  const pat = needPat(opts.pat);
+  if (!pat) return;
+  const args: Record<string, unknown> = {};
+  if (opts.agentId && opts.agentId.trim()) args.agentId = opts.agentId.trim();
+  let out: unknown;
+  try {
+    out = await callTool("read_effective_policy", args, pat, opts.url);
+  } catch (e) {
+    fail(e);
+    return;
+  }
+  if (opts.json) {
+    console.log(JSON.stringify(out));
+    return;
+  }
+  console.log(formatEffectivePolicy(out));
+}
+
+export function formatEffectivePolicy(out: unknown): string {
+  const p = (out && typeof out === "object" && "effective_policy" in (out as Record<string, unknown>)
+    ? (out as { effective_policy?: unknown }).effective_policy
+    : out) as Record<string, unknown> | null;
+  if (!p || typeof p !== "object") return "effective policy unreadable";
+  const fmt = (v: unknown) => (v === null || v === undefined ? "—" : Array.isArray(v) ? (v.length ? v.join(",") : "any") : String(v));
+  const usd = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? `$${v}` : "—");
+  return [
+    `autonomy=${fmt(p.autonomyLevel)} autonomous_enabled=${fmt(p.autonomousEnabled)} kill_switch=${fmt(p.killSwitchEnabled)} breaker=${fmt(p.circuitBreakerTripped)}`,
+    `per_order_cap=${usd(p.maxPositionUsd)} daily_notional=${usd(p.dailyNotionalUsedUsd)}/${usd(p.maxDailyNotionalUsd)} daily_loss=${usd(p.dailyLossUsedUsd)}/${usd(p.maxDailyLossUsd)}`,
+    `daily_trades=${fmt(p.dailyTradesUsed)}/${fmt(p.maxTradesPerDay)} max_leverage=${fmt(p.maxLeverage)}x require_sl=${fmt(p.requireStopLoss)}`,
+    `markets=${fmt(p.allowedMarkets)} actions=${fmt(p.allowedActions)} venues=${fmt(p.venueAllowlist)} symbols=${fmt(p.symbolAllowlist)}`,
+    ...(p.agentId ? [`agent_id=${fmt(p.agentId)}`] : []),
+    ...(p.blockedReason ? [`blocked_reason=${fmt(p.blockedReason)}`] : []),
+  ].join("\n");
+}

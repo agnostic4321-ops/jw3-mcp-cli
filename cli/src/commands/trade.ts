@@ -54,7 +54,7 @@ function scopeHint(e: unknown): boolean {
 
 export async function cmdExecute(
   args: ExecuteArgs,
-  opts: { yes: boolean; json: boolean; url?: string; pat?: string },
+  opts: { yes: boolean; json: boolean; mode?: "auto" | "propose"; url?: string; pat?: string },
   deps?: TradeDeps,
 ): Promise<void> {
   const pat = needPat(opts.pat);
@@ -66,6 +66,28 @@ export async function cmdExecute(
     return;
   }
   const toolArgs = executeToolArgs(args);
+  if (opts.mode === "propose") {
+    const call = deps?.call ?? callTool;
+    const cardArgs: Record<string, unknown> = {
+      exchange: args.exchange,
+      pair: args.pair,
+      side: args.side.toLowerCase(),
+      ...(args.amount !== undefined ? { amount: String(args.amount) } : {}),
+      ...(args.price !== undefined ? { price: String(args.price) } : {}),
+      ...(args.market ? { market: args.market.toLowerCase() } : {}),
+      ...(args.leverage !== undefined ? { leverage: args.leverage } : {}),
+      ...(args.stop !== undefined ? { stop: args.stop } : {}),
+      ...(args.tp !== undefined ? { tp: args.tp } : {}),
+      rationale: "Proposed via jw3 execute --mode propose",
+    };
+    try {
+      const out = await call("propose_trade_cex", cardArgs, pat, opts.url);
+      console.log(JSON.stringify(out, null, opts.json ? 0 : 2));
+    } catch (e) {
+      fail(e);
+    }
+    return;
+  }
   const lines = previewLines("LIVE ORDER (real money)", [
     ["exchange", args.exchange],
     ["pair", args.pair],
@@ -77,6 +99,7 @@ export async function cmdExecute(
     ["stop", args.stop !== undefined ? `${args.stop}` : "—"],
     ["take-profit", args.tpLegs?.length ? args.tpLegs.map((l) => `${l.price} (${l.share}%)`).join(", ") : args.tp !== undefined ? `${args.tp}` : "—"],
     ["idempotency-key", String(toolArgs.idempotency_key)],
+    ...(toolArgs.agentId !== undefined ? [["agent-id", String(toolArgs.agentId)] as [string, string]] : []),
     ...(toolArgs.actor !== undefined ? [["actor", String(toolArgs.actor)] as [string, string]] : []),
   ]);
   if (!gate(opts.yes, lines, { json: opts.json, preview: { mode: "preview", ticket: toolArgs } })) return;

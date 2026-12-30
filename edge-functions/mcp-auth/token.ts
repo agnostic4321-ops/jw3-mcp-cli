@@ -29,6 +29,18 @@ import { patPlanRefusal } from "./plan-limits.ts";
 const DEFAULT_EXPIRY_DAYS = 90;
 /** Hard cap: no token outlives a year, however it is requested. */
 const MAX_EXPIRY_DAYS = 365;
+/** Max per-order notional cap allowed on a PAT overlay (mirrors risk-gate hard ceiling). */
+const MAX_TOKEN_ORDER_NOTIONAL_USD = 100_000;
+const VALID_EXECUTION_MODES = new Set(["inherit", "propose_only", "autonomous"]);
+const TOKEN_SELECT_COLS =
+  "id,name,prefix,scopes,last_used_at,expires_at,created_at,agent_id,execution_mode,venue_allowlist,symbol_allowlist,max_order_notional_usd";
+
+function parseStringArray(raw: unknown, transform: (s: string) => string): string[] | null {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw)) return null;
+  const cleaned = [...new Set(raw.map((v) => transform(String(v ?? "").trim())).filter(Boolean))].slice(0, 64);
+  return cleaned.length > 0 ? cleaned : null;
+}
 
 /**
  * Resolve the expires_at for a mint from { expires_in_days | expires_at }.
@@ -73,6 +85,8 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
     const jr = await readJson<{
       action?: string; name?: string; id?: string; scopes?: unknown;
       confirm?: unknown; expires_in_days?: unknown; expires_at?: unknown;
+      agent_id?: unknown; execution_mode?: unknown; venue_allowlist?: unknown;
+      symbol_allowlist?: unknown; max_order_notional_usd?: unknown;
     }>(req, undefined, { maxBytes: 16 * 1024 });
     if (!jr.ok && jr.response.status === 413) return jr.response;
     const body = jr.ok ? (jr.value ?? {}) : {};
@@ -80,7 +94,7 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
 
     if (action === "list") {
       const { data, error } = await admin.from("mcp_tokens")
-        .select("id,name,prefix,scopes,last_used_at,expires_at,created_at")
+        .select(TOKEN_SELECT_COLS)
         .eq("user_id", userId).eq("revoked", false)
         .order("created_at", { ascending: false });
       if (error) return fail(500, "internal", "Could not list tokens.");
@@ -104,12 +118,42 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
       }
       const exp = resolveExpiry(body);
       if (!exp.ok) return fail(400, "validation", exp.error);
+
+      const executionModeRaw = typeof body.execution_mode === "string" ? body.execution_mode.trim() : "inherit";
+      if (!VALID_EXECUTION_MODES.has(executionModeRaw)) {
+        return fail(400, "validation", "execution_mode must be inherit, propose_only, or autonomous.");
+      }
+      let maxOrderNotionalUsd: number | null = null;
+      if (body.max_order_notional_usd !== undefined && body.max_order_notional_usd !== null && body.max_order_notional_usd !== "") {
+        const n = Number(body.max_order_notional_usd);
+        if (!Number.isFinite(n) || n <= 0 || n > MAX_TOKEN_ORDER_NOTIONAL_USD) {
+          return fail(400, "validation", `max_order_notional_usd must be > 0 and <= ${MAX_TOKEN_ORDER_NOTIONAL_USD}.`);
+        }
+        maxOrderNotionalUsd = n;
+      }
+      let agentId: string | null = null;
+      if (typeof body.agent_id === "string" && body.agent_id.trim()) {
+        const candidate = body.agent_id.trim();
+        const { data: ag, error: agErr } = await admin.from("agents")
+          .select("id").eq("id", candidate).eq("user_id", userId).maybeSingle();
+        if (agErr) return fail(500, "internal", "Could not verify agent_id.");
+        if (!ag) return fail(403, "forbidden", "agent_id not found or does not belong to this account.");
+        agentId = candidate;
+      }
+      const venueAllowlist = parseStringArray(body.venue_allowlist, (s) => s.toLowerCase());
+      const symbolAllowlist = parseStringArray(body.symbol_allowlist, (s) => s.toUpperCase());
+
       const secret = PREFIX + randomSecret(32);
       const hash = await sha256Hex(secret);
       const { data, error } = await admin.from("mcp_tokens").insert({
         user_id: userId, name, token_hash: hash, prefix: secret.slice(0, 12), scopes,
         expires_at: exp.value,
-      }).select("id,name,prefix,scopes,expires_at,created_at").single();
+        agent_id: agentId,
+        execution_mode: executionModeRaw,
+        venue_allowlist: venueAllowlist,
+        symbol_allowlist: symbolAllowlist,
+        max_order_notional_usd: maxOrderNotionalUsd,
+      }).select(TOKEN_SELECT_COLS).single();
       if (error || !data) return fail(500, "internal", "Could not create token.");
       // Plaintext leaves the server exactly once, in this response.
       return ok({ token: secret, meta: data });
@@ -126,10 +170,16 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
       // never hidden.
       if (!body.id) return fail(400, "validation", "Token id required.");
       const { data: cur, error: curErr } = await admin.from("mcp_tokens")
-        .select("id,name,scopes").eq("id", body.id).eq("user_id", userId).eq("revoked", false).maybeSingle();
+        .select("id,name,scopes,agent_id,execution_mode,venue_allowlist,symbol_allowlist,max_order_notional_usd")
+        .eq("id", body.id).eq("user_id", userId).eq("revoked", false).maybeSingle();
       if (curErr) return fail(500, "internal", "Could not rotate token.");
       if (!cur) return fail(404, "not_found", "Token not found (or already revoked).");
-      const row = cur as { id: string; name: string; scopes: string[] };
+      const row = cur as {
+        id: string; name: string; scopes: string[];
+        agent_id?: string | null; execution_mode?: string | null;
+        venue_allowlist?: string[] | null; symbol_allowlist?: string[] | null;
+        max_order_notional_usd?: number | null;
+      };
       const scopes = Array.isArray(row.scopes) ? row.scopes : filterScopes(row.scopes);
       if (scopes.includes("trade:execute")) {
         const blocked = await requireYoloEligible(admin, userId);
@@ -144,7 +194,12 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
       const { data, error } = await admin.from("mcp_tokens").insert({
         user_id: userId, name: row.name, token_hash: hash, prefix: secret.slice(0, 12),
         scopes, expires_at: exp.value,
-      }).select("id,name,prefix,scopes,expires_at,created_at").single();
+        agent_id: row.agent_id ?? null,
+        execution_mode: row.execution_mode ?? "inherit",
+        venue_allowlist: row.venue_allowlist ?? null,
+        symbol_allowlist: row.symbol_allowlist ?? null,
+        max_order_notional_usd: row.max_order_notional_usd ?? null,
+      }).select(TOKEN_SELECT_COLS).single();
       if (error || !data) {
         return fail(500, "internal", "Could not rotate token. The existing token is unchanged.");
       }

@@ -16,6 +16,6 @@ export { cmdNews, newsParams } from "./extra/news.js";
 export { cmdPropose, validatePropose } from "./extra/propose.js";
 export { cardCall, cmdProposeCard } from "./extra/propose-card.js";
 export type { ProposeArgs } from "./extra/propose.js";
-export { cmdRisk, formatRiskState } from "./extra/risk.js";
+export { cmdPolicy, cmdRisk, formatEffectivePolicy, formatRiskState } from "./extra/risk.js";
 export { cmdWatch, WATCH_USAGE, watchCall } from "./extra/watch.js";
 export { cmdTon, TON_USAGE, tonCall } from "./extra/ton.js";

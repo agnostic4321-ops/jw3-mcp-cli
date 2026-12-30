@@ -33,6 +33,7 @@ import { claimExecuteIdempotency, isDedupedFill } from "../_shared/execute-guard
 import { answerWrite, answerWriteThrow, classifyWriteThrow, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { recordExecutionTrail } from "./proposal-store.ts";
 import { parseStrictDecimal } from "./strict-decimal.ts";
+import { canonicalBaseAssets, listMatchedBase } from "../_shared/symbol-match.ts";
 
 /** Idempotency window: replays within 10 minutes of the first attempt. */
 export const IDEMPOTENCY_WINDOW_MS = 10 * 60_000;
@@ -142,7 +143,7 @@ export async function handleExecuteTrade(
   ctx: ToolCtx, id: unknown, args: Record<string, unknown>,
 ): Promise<Response> {
   const corr = newCorrelationId();
-  const { admin, userId, supaUrl, authHeader, viaPat, callEdge, hop } = ctx;
+  const { admin, userId, supaUrl, authHeader, viaPat, patPolicy, callEdge, hop } = ctx;
   // writeGate lives in index.ts (shared by all write tools) — the caller
   // re-checks trade:execute + YOLO eligibility before delegating here.
   // Every declared field is validated AND forwarded here (or rejected):
@@ -153,6 +154,11 @@ export async function handleExecuteTrade(
   const { side: validSide, pair: validPair, exchange: validExchange } = fv.fields;
   const { actor, leverage, marginMode, clientOid } = fv.fields;
   const { orderType: explicitType, idempotencyKey, agentId } = fv.fields;
+  // PAT policy binding: pinned agentId cannot be overridden by caller.
+  if (patPolicy?.agentId && agentId && agentId !== patPolicy.agentId) {
+    return toolError(id, "blocked: this PAT is pinned to a specific agent and cannot execute on a different agentId");
+  }
+  const effectiveAgentId = patPolicy?.agentId ?? agentId;
   // Per-INTENT dedupe: a retry under the same key replays the recorded
   // fill instead of dispatching again. Unknown prior outcomes fail
   // closed so a retry can never double-fill after an ambiguous attempt.
@@ -196,6 +202,19 @@ export async function handleExecuteTrade(
   });
   if (!target.ok) return toolError(id, `not_found: order target failed: ${target.error}`);
   const pairStr = validPair;
+  if (patPolicy?.venueAllowlist && patPolicy.venueAllowlist.length > 0) {
+    const allowedVenues = patPolicy.venueAllowlist.map((v) => v.toLowerCase());
+    if (!allowedVenues.includes(target.exchange.toLowerCase())) {
+      return toolError(id, `blocked: execute_trade blocked: PAT venue allowlist does not permit ${target.exchange}`);
+    }
+  }
+  if (patPolicy?.symbolAllowlist && patPolicy.symbolAllowlist.length > 0) {
+    const bases = canonicalBaseAssets(pairStr);
+    const matched = listMatchedBase(bases, patPolicy.symbolAllowlist);
+    if (!matched) {
+      return toolError(id, `blocked: execute_trade blocked: PAT symbol allowlist does not permit ${pairStr}`);
+    }
+  }
   const marketKind = typeof args.market === "string" && args.market === "futures" ? "futures" : "spot";
   const stopArg = typeof args.stop === "number" && args.stop > 0 ? args.stop : null;
   const riskArg = typeof args.risk_usd === "number" && args.risk_usd > 0 ? args.risk_usd : null;
@@ -357,6 +376,9 @@ export async function handleExecuteTrade(
   // app sizes caps with). Null price → null estimate, never a guess.
   const qtyNum = amountNum;
   const notionalUsd = orderNotional(qtyNum, priceArg > 0 ? priceArg : null, markPx);
+  if (patPolicy?.maxOrderNotionalUsd != null && notionalUsd != null && notionalUsd > patPolicy.maxOrderNotionalUsd) {
+    return toolError(id, `blocked: execute_trade blocked: order notional $${notionalUsd.toFixed(2)} exceeds PAT per-order cap $${patPolicy.maxOrderNotionalUsd}`);
+  }
   // TP side check (fail-closed when the entry price is known): a TP on the
   // wrong side of the entry would trigger instantly as a market st-order.
   // When entryPx is unknown here, cex-proxy re-checks against its own
@@ -405,7 +427,7 @@ export async function handleExecuteTrade(
       // The agent binding rides the order so the proxy can apply that agent's
       // caps; it verifies ownership itself (403 on a foreign id) — the ONE
       // implementation of that rule (C5-06).
-      ...(agentId ? { agentId } : {}),
+      ...(effectiveAgentId ? { agentId: effectiveAgentId } : {}),
     }, 45000, hop);
   } catch (e) {
     logServer(corr, "execute_trade order rejected:", e instanceof Error ? e.message : e);
