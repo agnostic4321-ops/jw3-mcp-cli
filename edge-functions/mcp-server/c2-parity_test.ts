@@ -10,8 +10,8 @@
  *     propose_strategy_plan validate with the chat's validateToolArgs, write
  *     ONE proposed agent_action_log row with the chat's action_type, return a
  *     deep link, and never reach an executor (cex-proxy, swap, hyperliquid);
- *   - the plan gate on advanced cards and the mcpRateX multiplier only bite
- *     when PLANS_MODE=enforce.
+ *   - advanced cards and per-user rate limits follow the free-terminal
+ *     contract (no paid plan gate or PLANS_MODE multiplier).
  *
  * Run: deno test --allow-all edge-functions/mcp-server/c2-parity_test.ts
  */
@@ -329,45 +329,31 @@ Deno.test("c2: propose_strategy_plan validates every leg and links each", async 
   assert.equal(executorHits(ok).length + actionWrites(bad).length, 0);
 });
 
-/* ── plans: only PLANS_MODE=enforce changes anything ────────────────────── */
+/* ── free-terminal contract: no paid plan gate or PLANS_MODE multiplier ─── */
 
-Deno.test("c2: the advanced-card plan gate bites only under enforce", async () => {
-  const off = await withPlans(null, () => call({ tier: "free" }, "propose_twap", TWAP));
-  assert.equal(off.isError, false, off.text);
-  const shadow = await withPlans("shadow", () => call({ tier: "free" }, "propose_dca", DCA));
-  assert.equal(shadow.isError, false, shadow.text);
-  const enforcedFree = await withPlans("enforce", () => call({ tier: "free" }, "propose_twap", TWAP));
-  assert.equal(enforcedFree.isError, true);
-  // The app's pat.ts suspends scopes above the tier at resolve, so on main the
-  // scope check refuses first; the plan gate is the second line of defence.
-  assert.match(enforcedFree.text, /^(blocked: This card needs a paid JW3 plan|auth: propose_twap needs the trade:propose scope)/);
-  assert.equal(actionWrites(enforcedFree).length, 0);
-  const enforcedPro = await withPlans("enforce", () => call({ tier: "pro" }, "propose_twap", TWAP));
-  assert.equal(enforcedPro.isError, false, enforcedPro.text);
-  // Free harness tokens are read-only under enforce (PLAN_LIMITS.free.patScope = mcp:read):
-  // even the ungated RWA card is refused by the scope, never written.
-  const freePlan = await withPlans("enforce", () => call({ tier: "free" }, "propose_rwa_trade", RWA));
-  assert.equal(freePlan.isError, true);
-  assert.equal(actionWrites(freePlan).length, 0);
-  const proRwa = await withPlans("enforce", () => call({ tier: "pro" }, "propose_rwa_trade", RWA));
-  assert.equal(proRwa.isError, false, proRwa.text);
+Deno.test("c2: advanced cards succeed regardless of PLANS_MODE with trade:propose", async () => {
+  for (const mode of [null, "shadow", "enforce"] as const) {
+    const twap = await withPlans(mode, () => call({ tier: "free" }, "propose_twap", TWAP));
+    assert.equal(twap.isError, false, `${String(mode)} twap: ${twap.text}`);
+    const dca = await withPlans(mode, () => call({ tier: "free" }, "propose_dca", DCA));
+    assert.equal(dca.isError, false, `${String(mode)} dca: ${dca.text}`);
+    const rwa = await withPlans(mode, () => call({ tier: "free" }, "propose_rwa_trade", RWA));
+    assert.equal(rwa.isError, false, `${String(mode)} rwa: ${rwa.text}`);
+  }
 });
 
-Deno.test("c2: mcpRateX multiplies the per-user budget only under enforce", async () => {
+Deno.test("c2: per-user rate limit stays at 60 and never calls plan_current", async () => {
   const limitOf = (c: Cell) => {
     const rl = c.calls.filter((x) => x.url.endsWith("/rest/v1/rpc/check_and_log_rate_limit"))
       .map((x) => JSON.parse(x.body) as { _bucket: string; _limit: number })
       .find((b) => b._bucket === "mcp-server");
     return rl?._limit;
   };
-  assert.equal(limitOf(await withPlans(null, () => call({ tier: "whale" }, "read_rwa", {}))), 60);
-  assert.equal(limitOf(await withPlans("shadow", () => call({ tier: "whale" }, "read_rwa", {}))), 60);
-  assert.equal(limitOf(await withPlans("enforce", () => call({ tier: "free" }, "read_rwa", {}))), 60);
-  assert.equal(limitOf(await withPlans("enforce", () => call({ tier: "elite" }, "read_rwa", {}))), 120);
-  assert.equal(limitOf(await withPlans("enforce", () => call({ tier: "whale" }, "read_rwa", {}))), 240);
-  // Off reads no plan at all (no extra round trip on today's path).
-  const off = await withPlans(null, () => call({ tier: "whale" }, "read_rwa", {}));
-  assert.equal(off.calls.filter((x) => x.url.endsWith("/rpc/plan_current")).length, 0);
+  for (const mode of [null, "shadow", "enforce"] as const) {
+    const res = await withPlans(mode, () => call({ tier: "whale" }, "read_rwa", {}));
+    assert.equal(limitOf(res), 60);
+    assert.equal(res.calls.filter((x) => x.url.endsWith("/rpc/plan_current")).length, 0);
+  }
 });
 
 Deno.test("c2: restore Deno.serve", () => {

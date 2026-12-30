@@ -29,6 +29,7 @@ import {
   type ToolCtx,
 } from "./tools.ts";
 import { claimExecuteIdempotency, isDedupedFill } from "../_shared/execute-guard.ts";
+import { resolveEffectivePolicy, type TokenPolicyOverlay } from "../_shared/risk-gate.ts";
 // B4e-F5 / S4a-5: one vocabulary for what a write's answer means.
 import { answerWrite, answerWriteThrow, classifyWriteThrow, payloadFailure, writeLogStatus } from "./write-outcome.ts";
 import { recordExecutionTrail } from "./proposal-store.ts";
@@ -210,7 +211,7 @@ export async function handleExecuteTrade(
   }
   if (patPolicy?.symbolAllowlist && patPolicy.symbolAllowlist.length > 0) {
     const bases = canonicalBaseAssets(pairStr);
-    const matched = listMatchedBase(bases, patPolicy.symbolAllowlist);
+    const matched = listMatchedBase(patPolicy.symbolAllowlist, bases);
     if (!matched) {
       return toolError(id, `blocked: execute_trade blocked: PAT symbol allowlist does not permit ${pairStr}`);
     }
@@ -314,12 +315,25 @@ export async function handleExecuteTrade(
     }
   }
   if (riskArg != null) {
-    // Existing cap + lot discipline bound the risk-sized quantity.
+    // Existing effective cap (min(global, agent, token)) + lot discipline bound the risk-sized quantity.
     let maxNotional: number | null = null;
     try {
-      const { data: rl } = await admin.from("risk_limits").select("max_position_usd")
-        .eq("user_id", userId).maybeSingle() as { data: { max_position_usd?: unknown } | null };
-      const cap = Number(rl?.max_position_usd);
+      const tokenOverlay: TokenPolicyOverlay | null = patPolicy
+        ? {
+          agentId: patPolicy.agentId,
+          executionMode: patPolicy.executionMode === "inherit" ? null : patPolicy.executionMode,
+          venueAllowlist: patPolicy.venueAllowlist,
+          symbolAllowlist: patPolicy.symbolAllowlist,
+          maxOrderNotionalUsd: patPolicy.maxOrderNotionalUsd,
+        }
+        : null;
+      const effective = await resolveEffectivePolicy(
+        admin as unknown as Parameters<typeof resolveEffectivePolicy>[0],
+        userId,
+        effectiveAgentId ?? undefined,
+        tokenOverlay,
+      );
+      const cap = effective.ok ? Number(effective.policy.effective_caps.max_position_usd) : NaN;
       if (Number.isFinite(cap) && cap > 0) maxNotional = cap;
     } catch { /* uncapped — sizeFromRisk handles null */ }
     let lot: { qtyStep: number; minQty: number } | null = null;

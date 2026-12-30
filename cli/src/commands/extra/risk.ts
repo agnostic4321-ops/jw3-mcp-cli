@@ -75,18 +75,40 @@ export async function cmdPolicy(opts: {
 }
 
 export function formatEffectivePolicy(out: unknown): string {
-  const p = (out && typeof out === "object" && "effective_policy" in (out as Record<string, unknown>)
+  const raw = (out && typeof out === "object" && "effective_policy" in (out as Record<string, unknown>)
     ? (out as { effective_policy?: unknown }).effective_policy
     : out) as Record<string, unknown> | null;
-  if (!p || typeof p !== "object") return "effective policy unreadable";
+  if (!raw || typeof raw !== "object") return "effective policy unreadable";
+  // Tolerate both unwrapped EffectivePolicySnapshot and legacy `{ ok, policy }` wrapper.
+  const p = ("policy" in raw && raw.policy && typeof raw.policy === "object"
+    ? raw.policy
+    : raw) as Record<string, unknown>;
+  if ("ok" in raw && raw.ok === false) {
+    return `effective policy unavailable: ${String(raw.reason ?? "unknown error")}`;
+  }
+  const caps = (p.effective_caps && typeof p.effective_caps === "object"
+    ? p.effective_caps
+    : {}) as Record<string, unknown>;
+  const usage = (p.usage_today && typeof p.usage_today === "object"
+    ? p.usage_today
+    : {}) as Record<string, unknown>;
+  const perms = (p.permissions && typeof p.permissions === "object"
+    ? p.permissions
+    : {}) as Record<string, unknown>;
   const fmt = (v: unknown) => (v === null || v === undefined ? "—" : Array.isArray(v) ? (v.length ? v.join(",") : "any") : String(v));
   const usd = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? `$${v}` : "—");
+  const autonomy = p.autonomy_level ?? p.autonomyLevel;
+  const kill = p.kill_switch_enabled ?? p.killSwitchEnabled;
+  const agentKill = p.agent_kill_switch_enabled;
+  const breaker = p.circuit_breaker_tripped ?? p.circuitBreakerTripped;
+  const autonomousEnabled = autonomy !== "propose_only" && kill !== true && agentKill !== true && breaker !== true;
+  const agentId = p.agent_id ?? p.agentId;
   return [
-    `autonomy=${fmt(p.autonomyLevel)} autonomous_enabled=${fmt(p.autonomousEnabled)} kill_switch=${fmt(p.killSwitchEnabled)} breaker=${fmt(p.circuitBreakerTripped)}`,
-    `per_order_cap=${usd(p.maxPositionUsd)} daily_notional=${usd(p.dailyNotionalUsedUsd)}/${usd(p.maxDailyNotionalUsd)} daily_loss=${usd(p.dailyLossUsedUsd)}/${usd(p.maxDailyLossUsd)}`,
-    `daily_trades=${fmt(p.dailyTradesUsed)}/${fmt(p.maxTradesPerDay)} max_leverage=${fmt(p.maxLeverage)}x require_sl=${fmt(p.requireStopLoss)}`,
-    `markets=${fmt(p.allowedMarkets)} actions=${fmt(p.allowedActions)} venues=${fmt(p.venueAllowlist)} symbols=${fmt(p.symbolAllowlist)}`,
-    ...(p.agentId ? [`agent_id=${fmt(p.agentId)}`] : []),
-    ...(p.blockedReason ? [`blocked_reason=${fmt(p.blockedReason)}`] : []),
+    `autonomy=${fmt(autonomy)} autonomous_enabled=${fmt(autonomousEnabled)} kill_switch=${fmt(kill)} breaker=${fmt(breaker)}`,
+    `per_order_cap=${usd(caps.max_position_usd ?? p.maxPositionUsd)} ask_above=${usd(caps.ask_above_threshold_usd)} daily_notional=${usd(usage.daily_notional_usd ?? p.dailyNotionalUsedUsd)}/${usd(caps.max_daily_notional_usd ?? p.maxDailyNotionalUsd)} daily_loss=${usd(usage.daily_realized_loss_usd ?? p.dailyLossUsedUsd)}/${usd(caps.max_daily_loss_usd ?? p.maxDailyLossUsd)}`,
+    `daily_trades=${fmt(usage.daily_trade_count ?? p.dailyTradesUsed)}/${fmt(caps.max_trades_per_day ?? p.maxTradesPerDay)} max_leverage=${fmt(caps.max_leverage ?? p.maxLeverage)}x require_sl=${fmt(caps.require_stop_loss ?? p.requireStopLoss)}`,
+    `markets=${fmt(perms.allowed_markets ?? p.allowedMarkets)} actions=${fmt(perms.allowed_actions ?? p.allowedActions)} venues=${fmt(perms.venue_allowlist ?? p.venueAllowlist)} symbols=${fmt(perms.symbol_allowlist ?? p.symbolAllowlist)}`,
+    ...(agentId ? [`agent_id=${fmt(agentId)}`] : []),
+    ...(agentKill === true ? ["agent_kill_switch=true"] : []),
   ].join("\n");
 }

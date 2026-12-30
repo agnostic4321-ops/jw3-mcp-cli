@@ -31,7 +31,13 @@ const DEFAULT_EXPIRY_DAYS = 90;
 const MAX_EXPIRY_DAYS = 365;
 /** Max per-order notional cap allowed on a PAT overlay (mirrors risk-gate hard ceiling). */
 const MAX_TOKEN_ORDER_NOTIONAL_USD = 100_000;
-const VALID_EXECUTION_MODES = new Set(["inherit", "propose_only", "autonomous"]);
+const VALID_EXECUTION_MODES = new Set(["inherit", "propose_only", "ask_above_threshold", "autonomous"]);
+function normalizeExecutionMode(raw: unknown, scopes: string[]): "propose_only" | "ask_above_threshold" | "autonomous" | null {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s || s === "inherit") return scopes.includes("trade:execute") ? "autonomous" : "propose_only";
+  if (s === "propose_only" || s === "ask_above_threshold" || s === "autonomous") return s;
+  return null;
+}
 const TOKEN_SELECT_COLS =
   "id,name,prefix,scopes,last_used_at,expires_at,created_at,agent_id,execution_mode,venue_allowlist,symbol_allowlist,max_order_notional_usd";
 
@@ -119,10 +125,13 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
       const exp = resolveExpiry(body);
       if (!exp.ok) return fail(400, "validation", exp.error);
 
-      const executionModeRaw = typeof body.execution_mode === "string" ? body.execution_mode.trim() : "inherit";
+      const executionModeRaw = body.execution_mode === undefined || body.execution_mode === null || body.execution_mode === ""
+        ? "inherit"
+        : typeof body.execution_mode === "string" ? body.execution_mode.trim() : "";
       if (!VALID_EXECUTION_MODES.has(executionModeRaw)) {
-        return fail(400, "validation", "execution_mode must be inherit, propose_only, or autonomous.");
+        return fail(400, "validation", "execution_mode must be propose_only, ask_above_threshold, or autonomous.");
       }
+      const executionModeDb = normalizeExecutionMode(executionModeRaw, scopes) ?? "propose_only";
       let maxOrderNotionalUsd: number | null = null;
       if (body.max_order_notional_usd !== undefined && body.max_order_notional_usd !== null && body.max_order_notional_usd !== "") {
         const n = Number(body.max_order_notional_usd);
@@ -149,7 +158,7 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
         user_id: userId, name, token_hash: hash, prefix: secret.slice(0, 12), scopes,
         expires_at: exp.value,
         agent_id: agentId,
-        execution_mode: executionModeRaw,
+        execution_mode: executionModeDb,
         venue_allowlist: venueAllowlist,
         symbol_allowlist: symbolAllowlist,
         max_order_notional_usd: maxOrderNotionalUsd,
@@ -195,7 +204,7 @@ export async function handleToken(req: Request, ctx: RequestCtx): Promise<Respon
         user_id: userId, name: row.name, token_hash: hash, prefix: secret.slice(0, 12),
         scopes, expires_at: exp.value,
         agent_id: row.agent_id ?? null,
-        execution_mode: row.execution_mode ?? "inherit",
+        execution_mode: normalizeExecutionMode(row.execution_mode, scopes) ?? "propose_only",
         venue_allowlist: row.venue_allowlist ?? null,
         symbol_allowlist: row.symbol_allowlist ?? null,
         max_order_notional_usd: row.max_order_notional_usd ?? null,

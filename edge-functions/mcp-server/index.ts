@@ -1373,7 +1373,8 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           }
           const effectiveAgentId = patPolicy?.agentId ?? aidCheck.agentId ?? null;
           const policy = await resolveEffectivePolicy(admin, userId, effectiveAgentId, tokenOverlay);
-          return toolOk(body.id, { effective_policy: policy });
+          if (!policy.ok) return toolError(body.id, `upstream: ${policy.reason}`);
+          return toolOk(body.id, { effective_policy: policy.policy });
         }
         if (name === "preflight_order") {
           const aidCheck = validateAgentId(args.agentId);
@@ -1388,27 +1389,33 @@ Deno.serve(withHandler("mcp-server", async (req) => {
           const exchange = String(args.exchange ?? "").trim().toLowerCase();
           const pair = String(args.pair ?? "").trim();
           const market = typeof args.market === "string" ? args.market : "spot";
-          const action = typeof args.action === "string" ? args.action : "trade_cex";
+          const rawAction = typeof args.action === "string" ? args.action.trim().toLowerCase() : "";
+          const action = !rawAction || rawAction === "trade_cex" || rawAction === "execute_trade"
+            ? "entry"
+            : rawAction;
           const leverage = typeof args.leverage === "number" && Number.isFinite(args.leverage) ? args.leverage : undefined;
           const hasStopLoss = typeof args.has_stop_loss === "boolean" ? args.has_stop_loss : undefined;
           const stopLossPct = typeof args.stop_loss_pct === "number" && Number.isFinite(args.stop_loss_pct) ? args.stop_loss_pct : undefined;
           const effectiveAgentId = patPolicy?.agentId ?? aidCheck.agentId ?? null;
-          const gate = await checkGate(admin, userId, {
-            notionalUsd: notional,
-            symbol: pair,
-            venue: exchange,
-            leverage,
-            market: market as "spot" | "futures" | "perps" | "prediction" | "defi",
-            action,
-            hasStopLoss,
-            stopLossPct,
-            tokenOverlay,
-          }, effectiveAgentId);
-          const policy = await resolveEffectivePolicy(admin, userId, effectiveAgentId, tokenOverlay);
+          const [gate, policy] = await Promise.all([
+            checkGate(admin, userId, {
+              notionalUsd: notional,
+              pair,
+              venue: exchange,
+              leverage,
+              market: market as "spot" | "futures" | "perps" | "prediction" | "defi",
+              action,
+              hasStopLoss,
+              stopLossPct,
+              tokenPolicy: tokenOverlay,
+            }, effectiveAgentId),
+            resolveEffectivePolicy(admin, userId, effectiveAgentId, tokenOverlay),
+          ]);
           return toolOk(body.id, {
             allowed: gate.ok,
             reason: gate.ok ? null : gate.reason,
-            effective_policy: policy,
+            effective_policy: policy.ok ? policy.policy : null,
+            ...(policy.ok ? {} : { policy_error: policy.reason }),
           });
         }
         if (name === "daily_prep") {
