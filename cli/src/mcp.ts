@@ -141,6 +141,7 @@ const NO_RETRY_TOOLS = new Set([
   // `jw3 ton add|withdraw|stake|unstake|claim`: STON.fi approval cards (same insert-a-row rule).
   "propose_ton_liquidity",
   "propose_ton_farm",
+  "apply_strategy",
 ]);
 
 /**

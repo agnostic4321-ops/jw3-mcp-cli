@@ -33,7 +33,7 @@ describe("SITECLI-07: create-type tools are sent once", () => {
       assert.equal(await hitsOn502(tool), 1);
     });
   }
-  for (const tool of ["create_watch", "cancel_watch", "propose_ton_liquidity", "propose_ton_farm"]) {
+  for (const tool of ["create_watch", "cancel_watch", "propose_ton_liquidity", "propose_ton_farm", "apply_strategy"]) {
     it(`${tool} is not re-sent after a 502`, async () => {
       assert.equal(await hitsOn502(tool), 1);
     });
