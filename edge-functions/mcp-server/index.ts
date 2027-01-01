@@ -2076,12 +2076,21 @@ Deno.serve(withHandler("mcp-server", async (req) => {
         }
         if (name === "list_strategies") {
           try {
+            const catBody: Record<string, unknown> = { action: "catalog" };
+            for (const key of ["venue", "venue_family", "category", "regime", "risk", "runtime", "search"]) {
+              if (typeof args[key] === "string" && (args[key] as string).trim()) {
+                catBody[key] = (args[key] as string).trim();
+              }
+            }
             const [cat, inst] = await Promise.all([
-              callEdge(supaUrl, authHeader, "strategy-engine", { action: "catalog" }, 15000, hop),
+              callEdge(supaUrl, authHeader, "strategy-engine", catBody, 15000, hop),
               callEdge(supaUrl, authHeader, "strategy-engine", { action: "list" }, 15000, hop),
             ]);
+            const c = cat as { templates?: unknown; total?: unknown; venueFamilies?: unknown };
             return toolOk(body.id, {
-              templates: (cat as { templates?: unknown })?.templates ?? [],
+              templates: c?.templates ?? [],
+              total: c?.total ?? (Array.isArray(c?.templates) ? c.templates.length : 0),
+              venueFamilies: c?.venueFamilies ?? undefined,
               instances: (inst as { instances?: unknown })?.instances ?? [],
             });
           } catch (e) {
