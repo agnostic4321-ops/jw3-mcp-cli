@@ -661,6 +661,40 @@ export const TOOLS = [
       fee_bps: { type: "number", minimum: 0, maximum: 100, description: "Round-trip fee assumption in basis points, 0..100 (default 5)." },
     }, additionalProperties: false },
   },
+  {
+    name: "list_strategies",
+    title: "List strategy templates and active instances",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    description: "READ-ONLY: returns the curated JW3 strategy catalog (templates + risk presets) and the user's running or paused strategy instances (paper and live).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "apply_strategy",
+    title: "Deploy a strategy template",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    description: "Deploy a curated strategy template (volatility_grid, funding_carry, smart_dip_ladder, breakout_bracket, auto_rebalance) with a risk preset (conservative|balanced|aggressive). Defaults to mode='paper' (shadow mode, zero real orders). mode='live' requires trade:execute scope + YOLO eligibility. Server clamps every parameter against the user's risk policy.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        template_id: { type: "string", enum: ["volatility_grid", "funding_carry", "smart_dip_ladder", "breakout_bracket", "auto_rebalance"], description: "Strategy template id." },
+        preset: { type: "string", enum: ["conservative", "balanced", "aggressive"], description: "Risk preset (default balanced)." },
+        mode: { type: "string", enum: ["paper", "live"], description: "Execution mode (default paper)." },
+        venue: { type: "string", description: "Target venue slug (e.g. hyperliquid, binance, kucoin)." },
+        pair: { type: "string", description: "Target pair (e.g. BTC/USDT, SOL/USDT)." },
+        capital_usd: { type: "number", description: "Capital allocation in USD (> 0)." },
+        idempotency_key: { type: "string", description: "Optional idempotency key to prevent duplicate launches on retry." },
+      },
+      required: ["template_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "read_agent_brain",
+    title: "Read Agent Brain learned rules and tilt state",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    description: "READ-ONLY: returns J's learned memory rules (pinned rules, diary-synthesized edge rules with evidence count and win rate) plus the user's current tilt/streak status from recent closed trades.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
 ];
 
 /* ── Hardening: budgets, registries, validators, error hygiene ──

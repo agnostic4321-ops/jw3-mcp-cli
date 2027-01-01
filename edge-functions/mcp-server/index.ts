@@ -2074,6 +2074,57 @@ Deno.serve(withHandler("mcp-server", async (req) => {
             return toolError(body.id, internalErrorText(corr));
           }
         }
+        if (name === "list_strategies") {
+          try {
+            const [cat, inst] = await Promise.all([
+              callEdge(supaUrl, authHeader, "strategy-engine", { action: "catalog" }, 15000, hop),
+              callEdge(supaUrl, authHeader, "strategy-engine", { action: "list" }, 15000, hop),
+            ]);
+            return toolOk(body.id, {
+              templates: (cat as { templates?: unknown })?.templates ?? [],
+              instances: (inst as { instances?: unknown })?.instances ?? [],
+            });
+          } catch (e) {
+            logServer(corr, "list_strategies failed:", e instanceof Error ? e.message : e);
+            return toolError(body.id, upstreamErrorText(corr));
+          }
+        }
+        if (name === "apply_strategy") {
+          const mode = args.mode === "live" ? "live" : "paper";
+          if (mode === "live") {
+            const gate = await writeGate("apply_strategy", "entry");
+            if (!gate.ok) return gate.response;
+          } else if (viaPat && !scopes.includes("trade:propose") && !scopes.includes("trade:execute")) {
+            return toolError(body.id, "auth: apply_strategy needs the trade:propose scope (mint it in Settings → Harness Access)");
+          }
+          try {
+            const stratParams: Record<string, unknown> = {};
+            if (typeof args.venue === "string" && args.venue.trim()) stratParams.venue = args.venue.trim();
+            if (typeof args.pair === "string" && args.pair.trim()) stratParams.symbol = args.pair.trim();
+            if (typeof args.capital_usd === "number" && Number.isFinite(args.capital_usd)) stratParams.investmentUsd = args.capital_usd;
+            const out = await callEdge(supaUrl, authHeader, "strategy-engine", {
+              action: "apply",
+              templateId: args.template_id,
+              preset: args.preset ?? "balanced",
+              mode,
+              params: stratParams,
+              ...(typeof args.idempotency_key === "string" ? { idempotency_key: args.idempotency_key } : {}),
+            }, 25000, hop);
+            return toolOk(body.id, out);
+          } catch (e) {
+            logServer(corr, "apply_strategy failed:", e instanceof Error ? e.message : e);
+            return toolError(body.id, upstreamErrorText(corr));
+          }
+        }
+        if (name === "read_agent_brain") {
+          try {
+            const out = await callEdge(supaUrl, authHeader, "strategy-engine", { action: "brain_list" }, 15000, hop);
+            return toolOk(body.id, out);
+          } catch (e) {
+            logServer(corr, "read_agent_brain failed:", e instanceof Error ? e.message : e);
+            return toolError(body.id, upstreamErrorText(corr));
+          }
+        }
         return toolError(body.id, `validation: Unknown tool: ${name ?? "(missing)"}`);
       } catch (e) {
         logServer(corr, "tool call failed:", e instanceof Error ? e.message : e);
